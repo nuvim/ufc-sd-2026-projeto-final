@@ -75,6 +75,42 @@ services:
       timeout: 3s
       retries: 10
 
+  reservas_service:
+    build:
+      context: .
+      dockerfile: reservas_service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      users_service:
+        condition: service_healthy
+      validacao_service:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${RESERVAS_DB_NAME:-reservas_db}
+      DB_USER: ${RESERVAS_DB_USER:-reservas_app}
+      DB_PASSWORD: ${RESERVAS_DB_PASSWORD:-reservas_dev}
+      RESERVAS_PORT: ${RESERVAS_PORT:-8000}
+      USERS_GRPC_ADDR: users_service:${USERS_GRPC_PORT:-50051}
+      VALIDACAO_HOST: validacao_service
+      VALIDACAO_PORT: ${VALIDACAO_PORT:-5000}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      TZ: ${TZ:-America/Fortaleza}
+    networks:
+      - interna
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/saude', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 networks:
   interna:
     driver: bridge
