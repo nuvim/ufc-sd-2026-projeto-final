@@ -168,9 +168,28 @@ services:
       timeout: 3s
       retries: 10
 
+  cli:
+    build:
+      context: .
+      dockerfile: cli/Dockerfile
+    profiles:
+      - cli
+    depends_on:
+      gateway_service:
+        condition: service_healthy
+    environment:
+      GATEWAY_URL: http://gateway_service:8080
+      SESSAO_DIR: /root/.reservas
+      TZ: ${TZ:-America/Fortaleza}
+    volumes:
+      - sessao_cli:/root/.reservas
+    networks:
+      - interna
+
 networks:
   interna:
     driver: bridge
 
 volumes:
   dados_postgres:
+  sessao_cli:
