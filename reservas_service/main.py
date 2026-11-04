@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import repositorio
+import usuarios_cliente
 import validacao_cliente
 
 logging.basicConfig(
@@ -256,6 +257,14 @@ def criar_reserva(
     if dados.hora < espaco["abre"] or dados.hora >= espaco["fecha"]:
         raise HTTPException(status_code=400, detail="hora fora do funcionamento do espaco")
 
+    try:
+        usuario = usuarios_cliente.obter_usuario(usuario_id)
+    except usuarios_cliente.UsuarioNaoEncontradoError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except usuarios_cliente.ServicoUsuariosIndisponivelError as exc:
+        logger.error("falha ao obter usuario id=%s via grpc: %s", usuario_id, exc)
+        raise HTTPException(status_code=503, detail="servico de usuarios indisponivel") from exc
+
     reservas_semana = repositorio.contar_reservas_semana_socio(usuario_id, data_alvo)
 
     try:
@@ -277,8 +286,8 @@ def criar_reserva(
             valor=espaco["preco_hora"],
             forma_pagamento=forma,
             dados_pagamento=dados.dados_pagamento,
-            plano="NENHUM",
-            pendencia=False,
+            plano=usuario["plano"],
+            pendencia=usuario["pendencia"],
             reservas_semana=reservas_semana,
         )
     except validacao_cliente.ValidacaoIndisponivelError as exc:
