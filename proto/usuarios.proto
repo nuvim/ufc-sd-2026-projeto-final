@@ -1,0 +1,69 @@
+syntax = "proto3";
+package usuarios;
+
+service Usuarios {
+  rpc Cadastrar (CadastrarPedido) returns (Usuario);
+  rpc Autenticar (AutenticarPedido) returns (Sessao);
+  rpc Sair (TokenPedido) returns (Vazio);
+  rpc ValidarToken (TokenPedido) returns (TokenInfo);
+  rpc ObterUsuario (UsuarioIdPedido) returns (Usuario);
+  rpc ListarUsuarios (Vazio) returns (ListaUsuarios);
+  rpc AtualizarUsuario (AtualizarPedido) returns (Usuario);
+  rpc RemoverUsuario (UsuarioIdPedido) returns (Vazio);
+}
+
+message Vazio {}
+
+message Usuario {
+  int32 id = 1;
+  string nome = 2;
+  string email = 3;
+  string papel = 4;
+  string plano = 5;
+  bool pendencia = 6;
+}
+
+message CadastrarPedido {
+  string nome = 1;
+  string email = 2;
+  string senha = 3;
+}
+
+message AutenticarPedido {
+  string email = 1;
+  string senha = 2;
+}
+
+message Sessao {
+  string token = 1;
+  Usuario usuario = 2;
+  string expira_em = 3;
+}
+
+message TokenPedido {
+  string token = 1;
+}
+
+message TokenInfo {
+  bool valido = 1;
+  int32 usuario_id = 2;
+  string papel = 3;
+}
+
+message UsuarioIdPedido {
+  int32 id = 1;
+}
+
+message ListaUsuarios {
+  repeated Usuario usuarios = 1;
+}
+
+message AtualizarPedido {
+  int32 id = 1;
+  string nome = 2;
+  string email = 3;
+  string senha = 4;
+  string plano = 5;
+  bool pendencia = 6;
+  bool alterar_pendencia = 7;
+}
