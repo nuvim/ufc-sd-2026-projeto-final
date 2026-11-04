@@ -111,6 +111,35 @@ services:
       timeout: 3s
       retries: 10
 
+  notificacao_service:
+    build:
+      context: .
+      dockerfile: notificacao_service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${NOTIFICACOES_DB_NAME:-notificacoes_db}
+      DB_USER: ${NOTIFICACOES_DB_USER:-notificacoes_app}
+      DB_PASSWORD: ${NOTIFICACOES_DB_PASSWORD:-notificacoes_dev}
+      NOTIFICACAO_PORT: ${NOTIFICACAO_PORT:-8001}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      TZ: ${TZ:-America/Fortaleza}
+    networks:
+      - interna
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/saude', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 networks:
   interna:
     driver: bridge
