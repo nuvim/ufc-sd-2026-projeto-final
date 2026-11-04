@@ -29,10 +29,10 @@ services:
     networks:
       - interna
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
 
   users_service:
     build:

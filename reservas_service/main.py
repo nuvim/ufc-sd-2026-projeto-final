@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+import publicador
 import repositorio
 import usuarios_cliente
 import validacao_cliente
@@ -304,6 +305,7 @@ def criar_reserva(
             usuario_id,
             motivo,
         )
+        publicador.publicar_evento_reserva(recusada)
         return JSONResponse(status_code=422, content=recusada)
 
     confirmada = repositorio.atualizar_status_reserva(pendente["id"], "CONFIRMADA")
@@ -315,6 +317,7 @@ def criar_reserva(
         data_alvo,
         dados.hora,
     )
+    publicador.publicar_evento_reserva(confirmada)
     return JSONResponse(status_code=201, content=confirmada)
 
 
@@ -368,4 +371,5 @@ def cancelar_reserva(
 
     if mudou:
         logger.info("reserva cancelada id=%s por usuario_id=%s", reserva_id, usuario_id)
+        publicador.publicar_evento_reserva(cancelada)
     return cancelada
