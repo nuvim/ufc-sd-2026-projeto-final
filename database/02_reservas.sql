@@ -1,0 +1,43 @@
+\connect reservas_db
+SET ROLE reservas_app;
+
+CREATE TABLE espacos (
+  id SERIAL PRIMARY KEY,
+  nome TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('QUADRA_FUTSAL', 'QUADRA_VOLEI', 'SALA_ESTUDO', 'SALA_REUNIAO')),
+  capacidade INT NOT NULL CHECK (capacidade > 0),
+  preco_hora NUMERIC(8,2) NOT NULL CHECK (preco_hora > 0),
+  abre INT NOT NULL CHECK (abre >= 0 AND abre <= 23),
+  fecha INT NOT NULL CHECK (fecha >= 1 AND fecha <= 24),
+  ativo BOOLEAN NOT NULL DEFAULT TRUE,
+  CHECK (abre < fecha)
+);
+
+CREATE TABLE reservas (
+  id SERIAL PRIMARY KEY,
+  usuario_id INT NOT NULL,
+  espaco_id INT NOT NULL REFERENCES espacos(id),
+  data DATE NOT NULL,
+  hora INT NOT NULL CHECK (hora >= 0 AND hora <= 23),
+  valor NUMERIC(8,2) NOT NULL CHECK (valor > 0),
+  forma_pagamento TEXT NOT NULL CHECK (forma_pagamento IN ('PIX', 'CARTAO', 'PLANO_SOCIO')),
+  status TEXT NOT NULL CHECK (status IN ('PENDENTE', 'CONFIRMADA', 'RECUSADA', 'CANCELADA')) DEFAULT 'PENDENTE',
+  motivo TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- impede duas reservas ativas no mesmo espaco, dia e hora sob concorrencia
+CREATE UNIQUE INDEX uk_reserva_ativa
+  ON reservas (espaco_id, data, hora)
+  WHERE status IN ('PENDENTE', 'CONFIRMADA');
+
+CREATE INDEX idx_reservas_usuario ON reservas (usuario_id, data);
+
+INSERT INTO espacos (nome, tipo, capacidade, preco_hora, abre, fecha) VALUES
+  ('Quadra de futsal 1', 'QUADRA_FUTSAL', 10, 80.00, 8, 22),
+  ('Quadra de volei', 'QUADRA_VOLEI', 12, 60.00, 8, 22),
+  ('Sala de estudo A', 'SALA_ESTUDO', 6, 15.00, 7, 21),
+  ('Sala de estudo B', 'SALA_ESTUDO', 6, 15.00, 7, 21),
+  ('Sala de reuniao', 'SALA_REUNIAO', 10, 40.00, 8, 18);
+
+RESET ROLE;
