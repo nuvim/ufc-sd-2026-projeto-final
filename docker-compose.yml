@@ -34,6 +34,31 @@ services:
       timeout: 5s
       retries: 10
 
+  users_service:
+    build:
+      context: .
+      dockerfile: users_service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${USERS_DB_NAME:-users_db}
+      DB_USER: ${USERS_DB_USER:-users_app}
+      DB_PASSWORD: ${USERS_DB_PASSWORD:-users_dev}
+      USERS_GRPC_PORT: ${USERS_GRPC_PORT:-50051}
+      SESSAO_HORAS: ${SESSAO_HORAS:-8}
+      TZ: ${TZ:-America/Fortaleza}
+    networks:
+      - interna
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; ch = grpc.insecure_channel('localhost:50051'); grpc.channel_ready_future(ch).result(timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 networks:
   interna:
     driver: bridge
