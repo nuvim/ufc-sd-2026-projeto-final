@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import repositorio
+import validacao_cliente
 
 logging.basicConfig(
     level=logging.INFO,
@@ -255,6 +256,8 @@ def criar_reserva(
     if dados.hora < espaco["abre"] or dados.hora >= espaco["fecha"]:
         raise HTTPException(status_code=400, detail="hora fora do funcionamento do espaco")
 
+    reservas_semana = repositorio.contar_reservas_semana_socio(usuario_id, data_alvo)
+
     try:
         pendente = repositorio.criar_reserva_pendente(
             usuario_id=usuario_id,
@@ -266,6 +269,33 @@ def criar_reserva(
         )
     except repositorio.HorarioIndisponivelError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    try:
+        aprovado, motivo = validacao_cliente.solicitar_validacao(
+            reserva_id=pendente["id"],
+            usuario_id=usuario_id,
+            valor=espaco["preco_hora"],
+            forma_pagamento=forma,
+            dados_pagamento=dados.dados_pagamento,
+            plano="NENHUM",
+            pendencia=False,
+            reservas_semana=reservas_semana,
+        )
+    except validacao_cliente.ValidacaoIndisponivelError as exc:
+        logger.error("validacao indisponivel para reserva_id=%s: %s", pendente["id"], exc)
+        resposta_pendente = dict(pendente)
+        resposta_pendente["aviso"] = "servico de validacao indisponivel; reserva mantida pendente"
+        return JSONResponse(status_code=202, content=resposta_pendente)
+
+    if not aprovado:
+        recusada = repositorio.atualizar_status_reserva(pendente["id"], "RECUSADA", motivo=motivo)
+        logger.info(
+            "reserva recusada id=%s usuario_id=%s motivo=%s",
+            recusada["id"],
+            usuario_id,
+            motivo,
+        )
+        return JSONResponse(status_code=422, content=recusada)
 
     confirmada = repositorio.atualizar_status_reserva(pendente["id"], "CONFIRMADA")
     logger.info(
