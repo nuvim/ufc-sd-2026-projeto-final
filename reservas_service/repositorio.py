@@ -1,9 +1,18 @@
+from datetime import date, timedelta
 import os
 import psycopg2
 from psycopg2 import errors
 
 
 class DadosEspacoInvalidosError(Exception):
+    pass
+
+
+class HorarioIndisponivelError(Exception):
+    pass
+
+
+class ReservaRecusadaNaoCancelavelError(Exception):
     pass
 
 
@@ -27,6 +36,22 @@ def _linha_para_espaco(linha) -> dict:
         "abre": linha[5],
         "fecha": linha[6],
         "ativo": linha[7],
+    }
+
+
+def _linha_para_reserva(linha) -> dict:
+    return {
+        "id": linha[0],
+        "usuario_id": linha[1],
+        "espaco_id": linha[2],
+        "espaco_nome": linha[3],
+        "data": linha[4].isoformat(),
+        "hora": linha[5],
+        "valor": float(linha[6]),
+        "forma_pagamento": linha[7],
+        "status": linha[8],
+        "motivo": linha[9],
+        "criado_em": linha[10].isoformat(),
     }
 
 
@@ -170,3 +195,219 @@ def desativar_espaco(espaco_id: int) -> dict | None:
         cur.close()
         conn.close()
 
+
+def listar_horas_ocupadas(espaco_id: int, data_alvo: date) -> list[int]:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT hora
+            FROM reservas
+            WHERE espaco_id = %s AND data = %s AND status IN ('PENDENTE', 'CONFIRMADA')
+            ORDER BY hora
+            """,
+            (espaco_id, data_alvo),
+        )
+        return [linha[0] for linha in cur.fetchall()]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def contar_reservas_semana_socio(usuario_id: int, data_alvo: date) -> int:
+    inicio_semana = data_alvo - timedelta(days=data_alvo.weekday())
+    fim_semana = inicio_semana + timedelta(days=6)
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT COUNT(*)
+            FROM reservas
+            WHERE usuario_id = %s
+              AND status = 'CONFIRMADA'
+              AND forma_pagamento = 'PLANO_SOCIO'
+              AND data BETWEEN %s AND %s
+            """,
+            (usuario_id, inicio_semana, fim_semana),
+        )
+        return int(cur.fetchone()[0])
+    finally:
+        cur.close()
+        conn.close()
+
+
+def criar_reserva_pendente(
+    usuario_id: int,
+    espaco_id: int,
+    data_alvo: date,
+    hora: int,
+    valor: float,
+    forma_pagamento: str,
+) -> dict:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            INSERT INTO reservas (usuario_id, espaco_id, data, hora, valor, forma_pagamento, status)
+            VALUES (%s, %s, %s, %s, %s, %s, 'PENDENTE')
+            RETURNING id
+            """,
+            (usuario_id, espaco_id, data_alvo, hora, valor, forma_pagamento),
+        )
+        reserva_id = cur.fetchone()[0]
+        cur.execute(
+            """
+            SELECT r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                   r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em
+            FROM reservas r
+            JOIN espacos e ON e.id = r.espaco_id
+            WHERE r.id = %s
+            """,
+            (reserva_id,),
+        )
+        linha = cur.fetchone()
+        conn.commit()
+        return _linha_para_reserva(linha)
+    except errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HorarioIndisponivelError("horario ja reservado para este espaco") from exc
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def atualizar_status_reserva(
+    reserva_id: int,
+    novo_status: str,
+    motivo: str | None = None,
+) -> dict:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            UPDATE reservas r
+            SET status = %s, motivo = %s
+            FROM espacos e
+            WHERE r.id = %s AND e.id = r.espaco_id
+            RETURNING r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                      r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em
+            """,
+            (novo_status, motivo, reserva_id),
+        )
+        linha = cur.fetchone()
+        conn.commit()
+        return _linha_para_reserva(linha)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def buscar_reserva(reserva_id: int) -> dict | None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                   r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em
+            FROM reservas r
+            JOIN espacos e ON e.id = r.espaco_id
+            WHERE r.id = %s
+            """,
+            (reserva_id,),
+        )
+        linha = cur.fetchone()
+        return _linha_para_reserva(linha) if linha else None
+    finally:
+        cur.close()
+        conn.close()
+
+
+def listar_reservas(
+    usuario_id: int | None = None,
+    status: str | None = None,
+) -> list[dict]:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        filtros = []
+        parametros = []
+        if usuario_id is not None:
+            filtros.append("r.usuario_id = %s")
+            parametros.append(usuario_id)
+        if status:
+            filtros.append("r.status = %s")
+            parametros.append(status)
+
+        clausula = f"WHERE {' AND '.join(filtros)}" if filtros else ""
+        cur.execute(
+            f"""
+            SELECT r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                   r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em
+            FROM reservas r
+            JOIN espacos e ON e.id = r.espaco_id
+            {clausula}
+            ORDER BY r.data DESC, r.hora DESC, r.id DESC
+            """,
+            tuple(parametros),
+        )
+        return [_linha_para_reserva(linha) for linha in cur.fetchall()]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def cancelar_reserva(reserva_id: int) -> tuple[dict | None, bool]:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT status FROM reservas WHERE id = %s FOR UPDATE", (reserva_id,))
+        atual = cur.fetchone()
+        if not atual:
+            conn.rollback()
+            return None, False
+
+        status_atual = atual[0]
+        if status_atual == "RECUSADA":
+            conn.rollback()
+            raise ReservaRecusadaNaoCancelavelError("reserva recusada nao pode ser cancelada")
+
+        mudou_agora = False
+        if status_atual in ("PENDENTE", "CONFIRMADA"):
+            cur.execute(
+                "UPDATE reservas SET status = 'CANCELADA' WHERE id = %s",
+                (reserva_id,),
+            )
+            mudou_agora = True
+
+        cur.execute(
+            """
+            SELECT r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                   r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em
+            FROM reservas r
+            JOIN espacos e ON e.id = r.espaco_id
+            WHERE r.id = %s
+            """,
+            (reserva_id,),
+        )
+        linha = cur.fetchone()
+        conn.commit()
+        return _linha_para_reserva(linha), mudou_agora
+    except ReservaRecusadaNaoCancelavelError:
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()

@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
+from datetime import date, datetime
 import logging
+import os
 import time
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +19,9 @@ logging.basicConfig(
 logger = logging.getLogger("reservas_service")
 
 TIPOS_ESPACO = {"QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO"}
+FORMAS_PAGAMENTO = {"PIX", "CARTAO", "PLANO_SOCIO"}
+STATUS_RESERVA = {"PENDENTE", "CONFIRMADA", "RECUSADA", "CANCELADA"}
+FUSO = ZoneInfo(os.getenv("TZ", "America/Fortaleza"))
 
 
 def aguardar_banco(tentativas: int = 15, intervalo: float = 2.0) -> None:
@@ -70,9 +76,33 @@ class EspacoAtualizar(BaseModel):
     ativo: bool | None = None
 
 
+class ReservaCriar(BaseModel):
+    espaco_id: int
+    data: str
+    hora: int
+    forma_pagamento: str
+    dados_pagamento: str = ""
+
+
+def _exigir_usuario(x_usuario_id: int | None, x_papel: str | None) -> tuple[int, str]:
+    papel = (x_papel or "").strip().upper()
+    if x_usuario_id is None or x_usuario_id <= 0 or papel not in ("CLIENTE", "ADMIN"):
+        raise HTTPException(status_code=401, detail="identificacao do usuario ausente")
+    return x_usuario_id, papel
+
+
 def _exigir_admin(x_papel: str | None) -> None:
-    if (x_papel or "").upper() != "ADMIN":
+    if (x_papel or "").strip().upper() != "ADMIN":
         raise HTTPException(status_code=403, detail="acesso restrito a administradores")
+
+
+def _converter_data(texto: str) -> date:
+    try:
+        return date.fromisoformat(texto)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail="data invalida; use o formato AAAA-MM-DD"
+        ) from exc
 
 
 def _validar_dados_espaco(
@@ -177,3 +207,126 @@ def remover_espaco(
     logger.info("espaco desativado id=%s", espaco_id)
     return desativado
 
+
+@app.get("/espacos/{espaco_id}/disponibilidade")
+def obter_disponibilidade(espaco_id: int, data: str):
+    data_alvo = _converter_data(data)
+    espaco = repositorio.buscar_espaco(espaco_id)
+    if not espaco:
+        raise HTTPException(status_code=404, detail="espaco nao encontrado")
+    if not espaco["ativo"]:
+        raise HTTPException(status_code=400, detail="espaco inativo")
+
+    ocupadas = set(repositorio.listar_horas_ocupadas(espaco_id, data_alvo))
+    grade = list(range(espaco["abre"], espaco["fecha"]))
+    return {
+        "espaco_id": espaco["id"],
+        "espaco_nome": espaco["nome"],
+        "data": data_alvo.isoformat(),
+        "abre": espaco["abre"],
+        "fecha": espaco["fecha"],
+        "preco_hora": espaco["preco_hora"],
+        "horas_livres": [h for h in grade if h not in ocupadas],
+        "horas_ocupadas": sorted(ocupadas),
+    }
+
+
+@app.post("/reservas")
+def criar_reserva(
+    dados: ReservaCriar,
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, _ = _exigir_usuario(x_usuario_id, x_papel)
+    data_alvo = _converter_data(dados.data)
+    hoje = datetime.now(FUSO).date()
+    if data_alvo < hoje:
+        raise HTTPException(status_code=400, detail="nao e permitido reservar em data passada")
+
+    forma = dados.forma_pagamento.strip().upper()
+    if forma not in FORMAS_PAGAMENTO:
+        raise HTTPException(status_code=400, detail="forma de pagamento invalida")
+
+    espaco = repositorio.buscar_espaco(dados.espaco_id)
+    if not espaco:
+        raise HTTPException(status_code=404, detail="espaco nao encontrado")
+    if not espaco["ativo"]:
+        raise HTTPException(status_code=400, detail="espaco inativo para novas reservas")
+    if dados.hora < espaco["abre"] or dados.hora >= espaco["fecha"]:
+        raise HTTPException(status_code=400, detail="hora fora do funcionamento do espaco")
+
+    try:
+        pendente = repositorio.criar_reserva_pendente(
+            usuario_id=usuario_id,
+            espaco_id=espaco["id"],
+            data_alvo=data_alvo,
+            hora=dados.hora,
+            valor=espaco["preco_hora"],
+            forma_pagamento=forma,
+        )
+    except repositorio.HorarioIndisponivelError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    confirmada = repositorio.atualizar_status_reserva(pendente["id"], "CONFIRMADA")
+    logger.info(
+        "reserva confirmada id=%s usuario_id=%s espaco_id=%s data=%s hora=%s",
+        confirmada["id"],
+        usuario_id,
+        espaco["id"],
+        data_alvo,
+        dados.hora,
+    )
+    return JSONResponse(status_code=201, content=confirmada)
+
+
+@app.get("/reservas")
+def listar_reservas(
+    status: str | None = None,
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, papel = _exigir_usuario(x_usuario_id, x_papel)
+    status_limpo = status.strip().upper() if status else None
+    if status_limpo and status_limpo not in STATUS_RESERVA:
+        raise HTTPException(status_code=400, detail="status de filtro invalido")
+
+    filtro_usuario = None if papel == "ADMIN" else usuario_id
+    return repositorio.listar_reservas(usuario_id=filtro_usuario, status=status_limpo)
+
+
+@app.get("/reservas/{reserva_id}")
+def obter_reserva(
+    reserva_id: int,
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, papel = _exigir_usuario(x_usuario_id, x_papel)
+    reserva = repositorio.buscar_reserva(reserva_id)
+    if not reserva:
+        raise HTTPException(status_code=404, detail="reserva nao encontrada")
+    if papel != "ADMIN" and reserva["usuario_id"] != usuario_id:
+        raise HTTPException(status_code=403, detail="acesso negado a reserva de outro usuario")
+    return reserva
+
+
+@app.delete("/reservas/{reserva_id}")
+def cancelar_reserva(
+    reserva_id: int,
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, papel = _exigir_usuario(x_usuario_id, x_papel)
+    atual = repositorio.buscar_reserva(reserva_id)
+    if not atual:
+        raise HTTPException(status_code=404, detail="reserva nao encontrada")
+    if papel != "ADMIN" and atual["usuario_id"] != usuario_id:
+        raise HTTPException(status_code=403, detail="acesso negado a reserva de outro usuario")
+
+    try:
+        cancelada, mudou = repositorio.cancelar_reserva(reserva_id)
+    except repositorio.ReservaRecusadaNaoCancelavelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if mudou:
+        logger.info("reserva cancelada id=%s por usuario_id=%s", reserva_id, usuario_id)
+    return cancelada
