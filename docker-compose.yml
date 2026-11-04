@@ -140,6 +140,34 @@ services:
       timeout: 3s
       retries: 10
 
+  gateway_service:
+    build:
+      context: .
+      dockerfile: gateway_service/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      users_service:
+        condition: service_healthy
+      reservas_service:
+        condition: service_healthy
+      notificacao_service:
+        condition: service_healthy
+    environment:
+      GATEWAY_PORT: ${GATEWAY_PORT:-8080}
+      USERS_GRPC_ADDR: users_service:${USERS_GRPC_PORT:-50051}
+      RESERVAS_URL: http://reservas_service:${RESERVAS_PORT:-8000}
+      NOTIFICACAO_URL: http://notificacao_service:${NOTIFICACAO_PORT:-8001}
+      TZ: ${TZ:-America/Fortaleza}
+    networks:
+      - interna
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/saude', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 networks:
   interna:
     driver: bridge
