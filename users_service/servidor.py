@@ -63,7 +63,7 @@ class UsuariosServico(usuarios_pb2_grpc.UsuariosServicer):
         try:
             usuario = repositorio.buscar_por_email(email)
         except Exception as e:
-            logger.error("erro ao consultar usuario no login: %s", e)
+            logger.error("erro ao buscar usuario no login: %s", e)
             context.abort(grpc.StatusCode.INTERNAL, "erro interno no servidor")
 
         if not usuario or not bcrypt.checkpw(senha.encode("utf-8"), usuario["senha_hash"].encode("utf-8")):
@@ -135,7 +135,7 @@ class UsuariosServico(usuarios_pb2_grpc.UsuariosServicer):
         try:
             atual = repositorio.buscar_por_id(request.id)
         except Exception as e:
-            logger.error("erro ao consultar usuario para atualizar: %s", e)
+            logger.error("erro ao buscar usuario para atualizar: %s", e)
             context.abort(grpc.StatusCode.INTERNAL, "erro interno no servidor")
 
         if not atual:
