@@ -6,6 +6,8 @@ Aplicacao distribuida em microsservicos independentes para reserva de quadras es
 
 ## Arquitetura
 
+![Arquitetura da solucao](docs/arquitetura.png)
+
 ```text
 cli --HTTP/REST--> gateway_service --gRPC--> users_service --> users_db
                         |    |                   ^
