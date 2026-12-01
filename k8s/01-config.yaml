@@ -1,0 +1,63 @@
+# Passo 1: configuracoes compartilhadas (ConfigMap) e credenciais (Secret)
+#
+# Os nomes dos Services usam HIFEN (users-service etc.), porque o Kubernetes
+# nao aceita "_" em nomes de Service. Os pods vao ler estas variaveis com
+# "envFrom", entao os nomes das chaves sao os mesmos que o codigo ja usa.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: reservas
+data:
+  TZ: "America/Fortaleza"
+  SESSAO_HORAS: "8"
+
+  # banco (os tres servicos com banco usam o mesmo servidor Postgres)
+  DB_HOST: "postgres"
+  DB_PORT: "5432"
+
+  # RabbitMQ
+  RABBITMQ_HOST: "rabbitmq"
+  # IMPORTANTE: o Kubernetes injeta sozinho uma variavel RABBITMQ_PORT=tcp://...
+  # para o Service "rabbitmq". Definir a porta aqui evita que o codigo quebre.
+  RABBITMQ_PORT: "5672"
+
+  # portas dos servicos
+  GATEWAY_PORT: "8080"
+  USERS_GRPC_PORT: "50051"
+  RESERVAS_PORT: "8000"
+  VALIDACAO_PORT: "5000"
+  NOTIFICACAO_PORT: "8001"
+
+  # enderecos entre servicos (nomes dos Services do Kubernetes)
+  USERS_GRPC_ADDR: "users-service:50051"
+  VALIDACAO_HOST: "validacao-service"
+  RESERVAS_URL: "http://reservas-service:8000"
+  NOTIFICACAO_URL: "http://notificacao-service:8001"
+---
+# Credenciais de DESENVOLVIMENTO. Precisam bater com os scripts de database/*.sql
+# (que criam os usuarios com estas senhas) e com o .env.example.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secrets
+  namespace: reservas
+type: Opaque
+stringData:
+  POSTGRES_USER: "postgres"
+  POSTGRES_PASSWORD: "postgres_dev"
+
+  USERS_DB_NAME: "users_db"
+  USERS_DB_USER: "users_app"
+  USERS_DB_PASSWORD: "users_dev"
+
+  RESERVAS_DB_NAME: "reservas_db"
+  RESERVAS_DB_USER: "reservas_app"
+  RESERVAS_DB_PASSWORD: "reservas_dev"
+
+  NOTIFICACOES_DB_NAME: "notificacoes_db"
+  NOTIFICACOES_DB_USER: "notificacoes_app"
+  NOTIFICACOES_DB_PASSWORD: "notificacoes_dev"
+
+  RABBITMQ_USER: "guest"
+  RABBITMQ_PASSWORD: "guest"
