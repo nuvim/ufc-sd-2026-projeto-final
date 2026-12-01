@@ -15,16 +15,17 @@ Esta pasta contém os manifestos para executar todo o sistema (5 microsserviços
 | `06-reservas.yaml` | `reservas-service` (REST, porta 8000) |
 | `07-notificacao.yaml` | `notificacao-service` (REST na porta 8001 e consumidor RabbitMQ) |
 | `08-gateway.yaml` | `gateway-service` (REST, porta 8080), a única porta de entrada |
-| `rebuild.ps1` | Reconstrói as imagens, carrega no minikube e reinicia os pods |
-| `reset-banco.ps1` | Atualiza os scripts SQL e recria o banco do zero |
+| `rebuild.sh` | Reconstrói as imagens, carrega no minikube e reinicia os pods |
+| `reset-banco.sh` | Atualiza os scripts SQL e recria o banco do zero |
 
 ## Pré-requisitos
 
-Docker Desktop, `kubectl`, `minikube` e Python com `requests` (para a CLI). Confira com `docker --version`, `kubectl version --client` e `minikube version`.
+- Docker, `kubectl` e `minikube`, instalados no mesmo terminal Linux (por exemplo, o Ubuntu do WSL). Confira com `docker --version`, `kubectl version --client` e `minikube version`.
+- Python com `requests` para rodar a CLI e os testes (`pip install requests`), em qualquer terminal que alcance `localhost:8080`.
+
+Os comandos de Docker, minikube e kubectl abaixo são executados na raiz do repositório, no terminal Linux. Os comandos `python` podem ser executados em outro terminal (por exemplo, o PowerShell do Windows), porque o `port-forward` publica a porta em `localhost`.
 
 ## Primeira execução
-
-Todos os comandos abaixo são executados na raiz do repositório, no PowerShell.
 
 1. Suba o cluster local:
    ```
@@ -32,9 +33,8 @@ Todos os comandos abaixo são executados na raiz do repositório, no PowerShell.
    ```
 2. Construa as imagens e carregue no minikube (os deployments ainda não existem, então o script só avisa isso):
    ```
-   .\k8s\rebuild.ps1
+   bash k8s/rebuild.sh
    ```
-   Se o PowerShell bloquear a execução de scripts, use `powershell -ExecutionPolicy Bypass -File .\k8s\rebuild.ps1`.
 3. Crie o namespace, a configuração e o ConfigMap com os scripts SQL:
    ```
    kubectl apply -f k8s/00-namespace.yaml
@@ -81,18 +81,18 @@ A reserva deve sair `CONFIRMADA` e, em seguida, a notificação deve aparecer. I
 As imagens são locais, então código novo exige reconstruir, recarregar e reiniciar. O script faz tudo:
 
 ```
-.\k8s\rebuild.ps1                    # todos os serviços
-.\k8s\rebuild.ps1 reservas gateway   # só os informados
+bash k8s/rebuild.sh                    # todos os serviços
+bash k8s/rebuild.sh reservas gateway   # só os informados
 ```
 
-Serviços válidos: `users`, `validacao`, `reservas`, `notificacao`, `gateway`.
+Serviços válidos: `users`, `validacao`, `reservas`, `notificacao`, `gateway`. Como o pod do gateway é recriado, o port-forward dele cai e precisa ser iniciado de novo.
 
 ## Quando os scripts SQL mudarem
 
 Os arquivos de `database/` só rodam na primeira inicialização do Postgres, com o volume vazio. Para aplicar mudanças:
 
 ```
-.\k8s\reset-banco.ps1
+bash k8s/reset-banco.sh
 ```
 
 O script pede confirmação, porque **apaga todos os dados** (usuários criados, reservas e notificações) e volta com os dados iniciais.
@@ -124,8 +124,9 @@ Detalhe importante: o Kubernetes injeta sozinho variáveis de ambiente para cada
 | Sintoma | O que fazer |
 |---|---|
 | CLI ou testes com "conexão recusada" na porta 8080 | O `port-forward` do gateway caiu ou foi fechado. Suba de novo. |
-| `ErrImagePull` ou `ImagePullBackOff` | A imagem não está no minikube. Rode `.\k8s\rebuild.ps1`. |
+| `ErrImagePull` ou `ImagePullBackOff` | A imagem não está no minikube. Rode `bash k8s/rebuild.sh`. |
 | Pod com código antigo depois do rebuild | Rode `kubectl rollout restart deployment/NOME-service -n reservas`. |
 | `CrashLoopBackOff` | Veja o motivo com `kubectl logs deployment/NOME-service -n reservas`. |
 | `kubectl` não conecta ao servidor | O minikube parou. Rode `minikube start`; os dados do banco continuam lá. |
-| Tabelas novas não aparecem | Rode `.\k8s\reset-banco.ps1`. |
+| Tabelas novas não aparecem | Rode `bash k8s/reset-banco.sh`. |
+| Erro `$'\r': command not found` ao rodar um `.sh` | O arquivo ficou com quebras de linha do Windows. Rode `sed -i 's/\r$//' k8s/*.sh` e tente de novo. |
