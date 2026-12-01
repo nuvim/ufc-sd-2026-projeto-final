@@ -1,0 +1,131 @@
+# Kubernetes: como rodar o projeto
+
+Esta pasta contém os manifestos para executar todo o sistema (5 microsserviços, Postgres e RabbitMQ) em um cluster Kubernetes local, usando **minikube**. O Docker Compose da raiz do repositório continua funcionando normalmente; use um ou outro, não os dois ao mesmo tempo (ambos usam a porta 8080 da máquina).
+
+## O que tem aqui
+
+| Arquivo | O que cria |
+|---|---|
+| `00-namespace.yaml` | Namespace `reservas`, que agrupa todos os recursos |
+| `01-config.yaml` | ConfigMap `app-config` (portas e endereços) e Secret `app-secrets` (credenciais de desenvolvimento) |
+| `02-postgres.yaml` | Postgres 16 como StatefulSet, com volume persistente e os scripts de `database/` |
+| `03-rabbitmq.yaml` | RabbitMQ com painel de administração |
+| `04-users.yaml` | `users-service` (gRPC, porta 50051) |
+| `05-validacao.yaml` | `validacao-service` (Sockets TCP, porta 5000) |
+| `06-reservas.yaml` | `reservas-service` (REST, porta 8000) |
+| `07-notificacao.yaml` | `notificacao-service` (REST na porta 8001 e consumidor RabbitMQ) |
+| `08-gateway.yaml` | `gateway-service` (REST, porta 8080), a única porta de entrada |
+| `rebuild.ps1` | Reconstrói as imagens, carrega no minikube e reinicia os pods |
+| `reset-banco.ps1` | Atualiza os scripts SQL e recria o banco do zero |
+
+## Pré-requisitos
+
+Docker Desktop, `kubectl`, `minikube` e Python com `requests` (para a CLI). Confira com `docker --version`, `kubectl version --client` e `minikube version`.
+
+## Primeira execução
+
+Todos os comandos abaixo são executados na raiz do repositório, no PowerShell.
+
+1. Suba o cluster local:
+   ```
+   minikube start --driver=docker
+   ```
+2. Construa as imagens e carregue no minikube (os deployments ainda não existem, então o script só avisa isso):
+   ```
+   .\k8s\rebuild.ps1
+   ```
+   Se o PowerShell bloquear a execução de scripts, use `powershell -ExecutionPolicy Bypass -File .\k8s\rebuild.ps1`.
+3. Crie o namespace, a configuração e o ConfigMap com os scripts SQL:
+   ```
+   kubectl apply -f k8s/00-namespace.yaml
+   kubectl apply -f k8s/01-config.yaml
+   kubectl create configmap postgres-init --from-file=database/ -n reservas
+   ```
+4. Aplique o restante:
+   ```
+   kubectl apply -f k8s/
+   ```
+5. Aguarde os 7 pods ficarem `1/1 Running` (alguns serviços podem reiniciar uma vez enquanto esperam o banco e o RabbitMQ):
+   ```
+   kubectl get pods -n reservas -w
+   ```
+
+## Acessar o sistema
+
+O cluster não expõe portas diretamente. Use `port-forward`, cada um em um terminal que fica aberto:
+
+```
+kubectl port-forward svc/gateway-service 8080:8080 -n reservas
+kubectl port-forward svc/rabbitmq 15672:15672 -n reservas
+```
+
+- Gateway: http://localhost:8080/saude e a documentação das rotas em http://localhost:8080/docs.
+- Painel do RabbitMQ: http://localhost:15672 (usuário `guest`, senha `guest`).
+
+## Testar
+
+Com o port-forward do gateway ativo, a CLI e os testes já apontam para `http://localhost:8080`:
+
+```
+python cli/cli.py login --email ana@reservas.local --senha 123456
+python cli/cli.py espacos
+python cli/cli.py reservar --espaco 1 --data 2026-12-10 --hora 18 --pagamento PIX
+python cli/cli.py notificacoes
+pytest testes/test_fluxo.py
+```
+
+A reserva deve sair `CONFIRMADA` e, em seguida, a notificação deve aparecer. Isso percorre REST, gRPC, Sockets TCP e RabbitMQ no cluster.
+
+## Quando o código mudar
+
+As imagens são locais, então código novo exige reconstruir, recarregar e reiniciar. O script faz tudo:
+
+```
+.\k8s\rebuild.ps1                    # todos os serviços
+.\k8s\rebuild.ps1 reservas gateway   # só os informados
+```
+
+Serviços válidos: `users`, `validacao`, `reservas`, `notificacao`, `gateway`.
+
+## Quando os scripts SQL mudarem
+
+Os arquivos de `database/` só rodam na primeira inicialização do Postgres, com o volume vazio. Para aplicar mudanças:
+
+```
+.\k8s\reset-banco.ps1
+```
+
+O script pede confirmação, porque **apaga todos os dados** (usuários criados, reservas e notificações) e volta com os dados iniciais.
+
+## Limpar tudo
+
+```
+kubectl delete namespace reservas
+```
+
+Remove todos os recursos do projeto, inclusive o volume do banco. Para apagar o cluster inteiro: `minikube delete`.
+
+## Como o Compose foi traduzido
+
+| Docker Compose | Kubernetes |
+|---|---|
+| Serviço `users_service` | Deployment + Service `users-service` (Services não aceitam `_` no nome) |
+| `environment` | ConfigMap `app-config` (via `envFrom`) e Secret `app-secrets` |
+| `healthcheck` | `readinessProbe` e `livenessProbe` |
+| `depends_on` | Sem equivalente direto: os pods reiniciam até as dependências ficarem prontas |
+| Volume `dados_postgres` | PersistentVolumeClaim do StatefulSet `postgres` |
+| `./database` montado em `initdb.d` | ConfigMap `postgres-init` montado no mesmo caminho |
+| `ports: 8080:8080` | `kubectl port-forward` |
+
+Detalhe importante: o Kubernetes injeta sozinho variáveis de ambiente para cada Service (por exemplo `RABBITMQ_PORT=tcp://...`), o que quebraria o código. Por isso os pods usam `enableServiceLinks: false` e o ConfigMap define `RABBITMQ_PORT` explicitamente.
+
+## Problemas comuns
+
+| Sintoma | O que fazer |
+|---|---|
+| CLI ou testes com "conexão recusada" na porta 8080 | O `port-forward` do gateway caiu ou foi fechado. Suba de novo. |
+| `ErrImagePull` ou `ImagePullBackOff` | A imagem não está no minikube. Rode `.\k8s\rebuild.ps1`. |
+| Pod com código antigo depois do rebuild | Rode `kubectl rollout restart deployment/NOME-service -n reservas`. |
+| `CrashLoopBackOff` | Veja o motivo com `kubectl logs deployment/NOME-service -n reservas`. |
+| `kubectl` não conecta ao servidor | O minikube parou. Rode `minikube start`; os dados do banco continuam lá. |
+| Tabelas novas não aparecem | Rode `.\k8s\reset-banco.ps1`. |
