@@ -2,9 +2,8 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
-
 import pika
-
+import threading
 import repositorio
 
 logger = logging.getLogger("reservas_service")
@@ -29,8 +28,7 @@ def _parametros_conexao() -> pika.ConnectionParameters:
         credentials=pika.PlainCredentials(USUARIO, SENHA),
         socket_timeout=3.0,
         blocked_connection_timeout=3.0,
-        connection_attempts=3,
-        retry_delay=1.0,
+        connection_attempts=1,
     )
 
 
@@ -59,18 +57,7 @@ def _publicar_no_rabbit(routing_key: str, evento: dict) -> None:
             conexao.close()
 
 
-def publicar_evento(routing_key: str, evento: dict) -> None:
-    try:
-        evento_id = repositorio.gravar_evento_outbox(routing_key, evento)
-    except Exception as exc:
-        logger.error("falha ao gravar evento %s na outbox: %s", routing_key, exc)
-        # sem outbox, tenta ao menos publicar direto
-        try:
-            _publicar_no_rabbit(routing_key, evento)
-        except Exception as exc_rabbit:
-            logger.error("falha ao publicar evento %s: %s", routing_key, exc_rabbit)
-        return
-
+def _tentar_publicar(routing_key: str, evento: dict, evento_id: int) -> None:
     try:
         _publicar_no_rabbit(routing_key, evento)
     except Exception as exc:
@@ -91,6 +78,24 @@ def publicar_evento(routing_key: str, evento: dict) -> None:
     except Exception as exc_db:
         logger.error("falha ao marcar outbox id=%s como ENVIADO: %s", evento_id, exc_db)
     logger.info("evento publicado chave=%s outbox_id=%s", routing_key, evento_id)
+
+
+def publicar_evento(routing_key: str, evento: dict) -> None:
+    try:
+        evento_id = repositorio.gravar_evento_outbox(routing_key, evento)
+    except Exception as exc:
+        logger.error("falha ao gravar evento %s na outbox: %s", routing_key, exc)
+        try:
+            _publicar_no_rabbit(routing_key, evento)
+        except Exception as exc_rabbit:
+            logger.error("falha ao publicar evento %s: %s", routing_key, exc_rabbit)
+        return
+
+    threading.Thread(
+        target=_tentar_publicar,
+        args=(routing_key, evento, evento_id),
+        daemon=True,
+    ).start()
 
 
 def publicar_evento_reserva(reserva: dict) -> None:
