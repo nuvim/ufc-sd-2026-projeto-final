@@ -1,0 +1,5 @@
+# Passo 1: namespace (uma "gaveta" que agrupa todos os recursos do projeto)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reservas

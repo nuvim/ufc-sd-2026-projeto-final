@@ -1,0 +1,68 @@
+# Passo 4a: users-service (gRPC, porta 50051) + banco users_db
+apiVersion: v1
+kind: Service
+metadata:
+  name: users-service
+  namespace: reservas
+spec:
+  selector:
+    app: users-service
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: users-service
+  namespace: reservas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: users-service
+  template:
+    metadata:
+      labels:
+        app: users-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: users-service
+          image: users-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 50051
+          # DB_HOST, DB_PORT, USERS_GRPC_PORT, SESSAO_HORAS e TZ vem do ConfigMap
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: USERS_DB_NAME
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: USERS_DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: USERS_DB_PASSWORD
+          readinessProbe:
+            tcpSocket:
+              port: 50051
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 10
+          livenessProbe:
+            tcpSocket:
+              port: 50051
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6

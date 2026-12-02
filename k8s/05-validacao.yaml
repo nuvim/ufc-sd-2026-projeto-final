@@ -1,0 +1,52 @@
+# Passo 4b: validacao-service (Sockets TCP, porta 5000, sem banco)
+apiVersion: v1
+kind: Service
+metadata:
+  name: validacao-service
+  namespace: reservas
+spec:
+  selector:
+    app: validacao-service
+  ports:
+    - name: tcp
+      port: 5000
+      targetPort: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: validacao-service
+  namespace: reservas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: validacao-service
+  template:
+    metadata:
+      labels:
+        app: validacao-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: validacao-service
+          image: validacao-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5000
+          # VALIDACAO_PORT e TZ vem do ConfigMap
+          envFrom:
+            - configMapRef:
+                name: app-config
+          readinessProbe:
+            tcpSocket:
+              port: 5000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 10
+          livenessProbe:
+            tcpSocket:
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 6
