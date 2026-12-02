@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime
 import logging
 import os
+import threading
 import time
 from zoneinfo import ZoneInfo
 
@@ -39,11 +40,40 @@ def aguardar_banco(tentativas: int = 15, intervalo: float = 2.0) -> None:
             time.sleep(intervalo)
     raise RuntimeError("nao foi possivel conectar ao reservas_db")
 
+INTERVALO_WORKER_SEGUNDOS = 5.0
+
+def _loop_worker(parar: threading.Event) -> None:
+    """Reprocessa reservas PENDENTE e eventos PENDENTE da outbox periodicamente."""
+    logger.info("worker de reprocessamento iniciado")
+    while not parar.is_set():
+        try:
+            reprocessar_reservas_pendentes()
+        except Exception as exc:
+            logger.error("worker: falha ao reprocessar reservas pendentes: %s", exc)
+        try:
+            enviados = publicador.reprocessar_outbox()
+            if enviados:
+                logger.info("worker: %s evento(s) da outbox republicado(s)", enviados)
+        except Exception as exc:
+            logger.error("worker: falha ao reprocessar outbox: %s", exc)
+        parar.wait(INTERVALO_WORKER_SEGUNDOS)
+    logger.info("worker de reprocessamento encerrado")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     aguardar_banco()
+    parar = threading.Event()
+    worker = threading.Thread(
+        target=_loop_worker,
+        args=(parar,),
+        daemon=True,
+        name="worker-reprocessamento",
+    )
+    worker.start()
     yield
+    parar.set()
+    worker.join(timeout=5)
 
 
 app = FastAPI(title="reservas_service", lifespan=lifespan)
