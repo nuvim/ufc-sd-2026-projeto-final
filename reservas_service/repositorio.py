@@ -411,3 +411,117 @@ def cancelar_reserva(reserva_id: int) -> tuple[dict | None, bool]:
     finally:
         cur.close()
         conn.close()
+
+def gravar_evento_outbox(routing_key: str, payload: dict) -> int:
+    import json
+
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            INSERT INTO eventos_outbox (routing_key, payload)
+            VALUES (%s, %s::jsonb)
+            RETURNING id
+            """,
+            (routing_key, json.dumps(payload)),
+        )
+        evento_id = cur.fetchone()[0]
+        conn.commit()
+        return evento_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def marcar_outbox_enviado(evento_id: int) -> None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            UPDATE eventos_outbox
+            SET status = 'ENVIADO', enviado_em = NOW()
+            WHERE id = %s
+            """,
+            (evento_id,),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def registrar_falha_outbox(evento_id: int, erro: str) -> None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            UPDATE eventos_outbox
+            SET tentativas = tentativas + 1, ultimo_erro = %s
+            WHERE id = %s
+            """,
+            (erro[:500], evento_id),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def processar_outbox_pendentes(publicar, limite: int = 50, atraso_segundos: int = 10) -> int:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    enviados = 0
+    try:
+        cur.execute(
+            """
+            SELECT id, routing_key, payload
+            FROM eventos_outbox
+            WHERE status = 'PENDENTE'
+              AND criado_em < NOW() - make_interval(secs => %s)
+            ORDER BY criado_em, id
+            LIMIT %s
+            FOR UPDATE SKIP LOCKED
+            """,
+            (atraso_segundos, limite),
+        )
+        for evento_id, routing_key, payload in cur.fetchall():
+            try:
+                publicar(routing_key, payload)
+                cur.execute(
+                    """
+                    UPDATE eventos_outbox
+                    SET status = 'ENVIADO', enviado_em = NOW()
+                    WHERE id = %s
+                    """,
+                    (evento_id,),
+                )
+                enviados += 1
+            except Exception as exc:
+                cur.execute(
+                    """
+                    UPDATE eventos_outbox
+                    SET tentativas = tentativas + 1, ultimo_erro = %s
+                    WHERE id = %s
+                    """,
+                    (str(exc)[:500], evento_id),
+                )
+        conn.commit()
+        return enviados
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
