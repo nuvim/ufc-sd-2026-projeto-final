@@ -245,17 +245,18 @@ def criar_reserva_pendente(
     hora: int,
     valor: float,
     forma_pagamento: str,
+    dados_pagamento: str = "",
 ) -> dict:
     conn = obter_conexao()
     cur = conn.cursor()
     try:
         cur.execute(
             """
-            INSERT INTO reservas (usuario_id, espaco_id, data, hora, valor, forma_pagamento, status)
-            VALUES (%s, %s, %s, %s, %s, %s, 'PENDENTE')
+            INSERT INTO reservas (usuario_id, espaco_id, data, hora, valor, forma_pagamento, dados_pagamento, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'PENDENTE')
             RETURNING id
             """,
-            (usuario_id, espaco_id, data_alvo, hora, valor, forma_pagamento),
+            (usuario_id, espaco_id, data_alvo, hora, valor, forma_pagamento, dados_pagamento),
         )
         reserva_id = cur.fetchone()[0]
         cur.execute(

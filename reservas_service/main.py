@@ -276,6 +276,7 @@ def criar_reserva(
             hora=dados.hora,
             valor=espaco["preco_hora"],
             forma_pagamento=forma,
+            dados_pagamento=dados.dados_pagamento,
         )
     except repositorio.HorarioIndisponivelError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

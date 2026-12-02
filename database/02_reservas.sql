@@ -23,6 +23,7 @@ CREATE TABLE reservas (
   forma_pagamento TEXT NOT NULL CHECK (forma_pagamento IN ('PIX', 'CARTAO', 'PLANO_SOCIO')),
   status TEXT NOT NULL CHECK (status IN ('PENDENTE', 'CONFIRMADA', 'RECUSADA', 'CANCELADA')) DEFAULT 'PENDENTE',
   motivo TEXT,
+  dados_pagamento TEXT NOT NULL DEFAULT '',
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
