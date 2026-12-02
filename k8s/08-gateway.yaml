@@ -1,0 +1,55 @@
+# Passo 5c: gateway-service (REST, porta 8080) - unica porta de entrada
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-service
+  namespace: reservas
+spec:
+  selector:
+    app: gateway-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-service
+  namespace: reservas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway-service
+  template:
+    metadata:
+      labels:
+        app: gateway-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: gateway-service
+          image: gateway-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          # GATEWAY_PORT, USERS_GRPC_ADDR, RESERVAS_URL, NOTIFICACAO_URL e TZ
+          # vem do ConfigMap
+          envFrom:
+            - configMapRef:
+                name: app-config
+          readinessProbe:
+            httpGet:
+              path: /saude
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /saude
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6

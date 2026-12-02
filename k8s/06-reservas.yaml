@@ -1,0 +1,81 @@
+# Passo 5a: reservas-service (REST, porta 8000) + banco reservas_db
+apiVersion: v1
+kind: Service
+metadata:
+  name: reservas-service
+  namespace: reservas
+spec:
+  selector:
+    app: reservas-service
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reservas-service
+  namespace: reservas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: reservas-service
+  template:
+    metadata:
+      labels:
+        app: reservas-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: reservas-service
+          image: reservas-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          # DB_HOST, DB_PORT, RESERVAS_PORT, USERS_GRPC_ADDR, VALIDACAO_HOST,
+          # VALIDACAO_PORT, RABBITMQ_HOST, RABBITMQ_PORT e TZ vem do ConfigMap
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RESERVAS_DB_NAME
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RESERVAS_DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RESERVAS_DB_PASSWORD
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RABBITMQ_PASSWORD
+          readinessProbe:
+            httpGet:
+              path: /saude
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /saude
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6

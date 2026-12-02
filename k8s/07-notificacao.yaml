@@ -1,0 +1,81 @@
+# Passo 5b: notificacao-service (REST 8001 + consumidor RabbitMQ) + banco notificacoes_db
+apiVersion: v1
+kind: Service
+metadata:
+  name: notificacao-service
+  namespace: reservas
+spec:
+  selector:
+    app: notificacao-service
+  ports:
+    - name: http
+      port: 8001
+      targetPort: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notificacao-service
+  namespace: reservas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notificacao-service
+  template:
+    metadata:
+      labels:
+        app: notificacao-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: notificacao-service
+          image: notificacao-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8001
+          # DB_HOST, DB_PORT, NOTIFICACAO_PORT, RABBITMQ_HOST, RABBITMQ_PORT e TZ
+          # vem do ConfigMap
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: NOTIFICACOES_DB_NAME
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: NOTIFICACOES_DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: NOTIFICACOES_DB_PASSWORD
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: RABBITMQ_PASSWORD
+          readinessProbe:
+            httpGet:
+              path: /saude
+              port: 8001
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /saude
+              port: 8001
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6

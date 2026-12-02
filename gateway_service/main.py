@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +24,21 @@ NOTIFICACAO_URL = os.getenv("NOTIFICACAO_URL", "http://notificacao_service:8001"
 
 GRPC_TIMEOUT = 3.0
 HTTP_TIMEOUT = 5.0
+
+_stub_lock = threading.Lock()
+_stub_usuarios_unico = None
+
+
+def _stub_usuarios():
+    """Canal gRPC unico, criado uma vez e reaproveitado por todas as chamadas."""
+    global _stub_usuarios_unico
+    if _stub_usuarios_unico is None:
+        with _stub_lock:
+            if _stub_usuarios_unico is None:
+                canal = grpc.insecure_channel(USERS_GRPC_ADDR)
+                _stub_usuarios_unico = usuarios_pb2_grpc.UsuariosStub(canal)
+    return _stub_usuarios_unico
+
 
 app = FastAPI(title="gateway_service")
 
@@ -120,12 +136,11 @@ def _autenticar(authorization: str | None) -> tuple[str, int, str]:
         raise HTTPException(status_code=401, detail="token de autenticacao ausente")
 
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            info = stub.ValidarToken(
-                usuarios_pb2.TokenPedido(token=token),
-                timeout=GRPC_TIMEOUT,
-            )
+        stub = _stub_usuarios()
+        info = stub.ValidarToken(
+            usuarios_pb2.TokenPedido(token=token),
+            timeout=GRPC_TIMEOUT,
+        )
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -185,17 +200,16 @@ def saude():
 @app.post("/auth/cadastro", status_code=201)
 def cadastrar(dados: CadastroEntrada):
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            criado = stub.Cadastrar(
-                usuarios_pb2.CadastrarPedido(
-                    nome=dados.nome,
-                    email=dados.email,
-                    senha=dados.senha,
-                ),
-                timeout=GRPC_TIMEOUT,
-            )
-            return _usuario_dict(criado)
+        stub = _stub_usuarios()
+        criado = stub.Cadastrar(
+            usuarios_pb2.CadastrarPedido(
+                nome=dados.nome,
+                email=dados.email,
+                senha=dados.senha,
+            ),
+            timeout=GRPC_TIMEOUT,
+        )
+        return _usuario_dict(criado)
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -203,17 +217,16 @@ def cadastrar(dados: CadastroEntrada):
 @app.post("/auth/login")
 def login(dados: LoginEntrada):
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            sessao = stub.Autenticar(
-                usuarios_pb2.AutenticarPedido(email=dados.email, senha=dados.senha),
-                timeout=GRPC_TIMEOUT,
-            )
-            return {
-                "token": sessao.token,
-                "expira_em": sessao.expira_em,
-                "usuario": _usuario_dict(sessao.usuario),
-            }
+        stub = _stub_usuarios()
+        sessao = stub.Autenticar(
+            usuarios_pb2.AutenticarPedido(email=dados.email, senha=dados.senha),
+            timeout=GRPC_TIMEOUT,
+        )
+        return {
+            "token": sessao.token,
+            "expira_em": sessao.expira_em,
+            "usuario": _usuario_dict(sessao.usuario),
+        }
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -222,10 +235,9 @@ def login(dados: LoginEntrada):
 def logout(authorization: str | None = Header(default=None)):
     token, _, _ = _autenticar(authorization)
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            stub.Sair(usuarios_pb2.TokenPedido(token=token), timeout=GRPC_TIMEOUT)
-            return {"mensagem": "sessao encerrada"}
+        stub = _stub_usuarios()
+        stub.Sair(usuarios_pb2.TokenPedido(token=token), timeout=GRPC_TIMEOUT)
+        return {"mensagem": "sessao encerrada"}
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -234,13 +246,12 @@ def logout(authorization: str | None = Header(default=None)):
 def obter_perfil_proprio(authorization: str | None = Header(default=None)):
     _, usuario_id, _ = _autenticar(authorization)
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            usuario = stub.ObterUsuario(
-                usuarios_pb2.UsuarioIdPedido(id=usuario_id),
-                timeout=GRPC_TIMEOUT,
-            )
-            return _usuario_dict(usuario)
+        stub = _stub_usuarios()
+        usuario = stub.ObterUsuario(
+            usuarios_pb2.UsuarioIdPedido(id=usuario_id),
+            timeout=GRPC_TIMEOUT,
+        )
+        return _usuario_dict(usuario)
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -250,10 +261,9 @@ def listar_usuarios(authorization: str | None = Header(default=None)):
     _, _, papel = _autenticar(authorization)
     _exigir_admin(papel)
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            lista = stub.ListarUsuarios(usuarios_pb2.Vazio(), timeout=GRPC_TIMEOUT)
-            return [_usuario_dict(u) for u in lista.usuarios]
+        stub = _stub_usuarios()
+        lista = stub.ListarUsuarios(usuarios_pb2.Vazio(), timeout=GRPC_TIMEOUT)
+        return [_usuario_dict(u) for u in lista.usuarios]
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -274,21 +284,20 @@ def atualizar_usuario(
         )
 
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            atualizado = stub.AtualizarUsuario(
-                usuarios_pb2.AtualizarPedido(
-                    id=alvo_id,
-                    nome=dados.nome or "",
-                    email=dados.email or "",
-                    senha=dados.senha or "",
-                    plano=dados.plano or "",
-                    pendencia=bool(dados.pendencia) if dados.pendencia is not None else False,
-                    alterar_pendencia=(dados.pendencia is not None),
-                ),
-                timeout=GRPC_TIMEOUT,
-            )
-            return _usuario_dict(atualizado)
+        stub = _stub_usuarios()
+        atualizado = stub.AtualizarUsuario(
+            usuarios_pb2.AtualizarPedido(
+                id=alvo_id,
+                nome=dados.nome or "",
+                email=dados.email or "",
+                senha=dados.senha or "",
+                plano=dados.plano or "",
+                pendencia=bool(dados.pendencia) if dados.pendencia is not None else False,
+                alterar_pendencia=(dados.pendencia is not None),
+            ),
+            timeout=GRPC_TIMEOUT,
+        )
+        return _usuario_dict(atualizado)
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
@@ -298,13 +307,12 @@ def remover_usuario(alvo_id: int, authorization: str | None = Header(default=Non
     _, _, papel = _autenticar(authorization)
     _exigir_admin(papel)
     try:
-        with grpc.insecure_channel(USERS_GRPC_ADDR) as canal:
-            stub = usuarios_pb2_grpc.UsuariosStub(canal)
-            stub.RemoverUsuario(
-                usuarios_pb2.UsuarioIdPedido(id=alvo_id),
-                timeout=GRPC_TIMEOUT,
-            )
-            return {"mensagem": "usuario removido"}
+        stub = _stub_usuarios()
+        stub.RemoverUsuario(
+            usuarios_pb2.UsuarioIdPedido(id=alvo_id),
+            timeout=GRPC_TIMEOUT,
+        )
+        return {"mensagem": "usuario removido"}
     except grpc.RpcError as exc:
         raise _traduzir_erro_grpc(exc) from exc
 
