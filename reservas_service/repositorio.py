@@ -312,6 +312,51 @@ def atualizar_status_reserva(
         cur.close()
         conn.close()
 
+def processar_reservas_pendentes(processar, limite: int = 20, atraso_segundos: int = 10) -> list[dict]:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    atualizadas = []
+    try:
+        cur.execute(
+            """
+            SELECT r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                   r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em,
+                   r.dados_pagamento
+            FROM reservas r
+            JOIN espacos e ON e.id = r.espaco_id
+            WHERE r.status = 'PENDENTE'
+              AND r.criado_em < NOW() - make_interval(secs => %s)
+            ORDER BY r.criado_em, r.id
+            LIMIT %s
+            FOR UPDATE OF r SKIP LOCKED
+            """,
+            (atraso_segundos, limite),
+        )
+        for linha in cur.fetchall():
+            reserva = _linha_para_reserva(linha)
+            reserva["dados_pagamento"] = linha[11]
+
+            resultado = processar(reserva)
+            if resultado is None:
+                continue
+
+            novo_status, motivo = resultado
+            cur.execute(
+                "UPDATE reservas SET status = %s, motivo = %s WHERE id = %s",
+                (novo_status, motivo, reserva["id"]),
+            )
+            reserva["status"] = novo_status
+            reserva["motivo"] = motivo
+            reserva.pop("dados_pagamento")
+            atualizadas.append(reserva)
+        conn.commit()
+        return atualizadas
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
 
 def buscar_reserva(reserva_id: int) -> dict | None:
     conn = obter_conexao()
