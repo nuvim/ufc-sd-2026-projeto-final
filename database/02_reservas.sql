@@ -33,6 +33,20 @@ CREATE UNIQUE INDEX uk_reserva_ativa
 
 CREATE INDEX idx_reservas_usuario ON reservas (usuario_id, data);
 
+CREATE TABLE eventos_outbox (
+  id SERIAL PRIMARY KEY,
+  routing_key TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDENTE', 'ENVIADO')) DEFAULT 'PENDENTE',
+  tentativas INT NOT NULL DEFAULT 0,
+  ultimo_erro TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  enviado_em TIMESTAMPTZ
+);
+
+CREATE INDEX idx_outbox_pendentes ON eventos_outbox (status, criado_em)
+  WHERE status = 'PENDENTE';
+
 INSERT INTO espacos (nome, tipo, capacidade, preco_hora, abre, fecha) VALUES
   ('Quadra de futsal 1', 'QUADRA_FUTSAL', 10, 80.00, 8, 22),
   ('Quadra de volei', 'QUADRA_VOLEI', 12, 60.00, 8, 22),
