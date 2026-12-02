@@ -50,6 +50,10 @@ Os comandos de Docker, minikube e kubectl abaixo são executados na raiz do repo
    kubectl get pods -n reservas -w
    ```
 
+   Na primeira vez, o cluster baixa as imagens do Postgres e do RabbitMQ, o que pode levar vários minutos. Enquanto o Postgres não está pronto, é normal `users-service`, `reservas-service` e `notificacao-service` ficarem em `CrashLoopBackOff`; eles se estabilizam sozinhos depois.
+
+   Use sempre `-n reservas` nos comandos `kubectl` (um `kubectl get pods` sem o namespace olha o lugar errado e não mostra nada). Para não repetir, defina o namespace padrão: `kubectl config set-context --current --namespace=reservas`.
+
 ## Acessar o sistema
 
 O cluster não expõe portas diretamente. Use `port-forward`, cada um em um terminal que fica aberto:
@@ -62,7 +66,20 @@ kubectl port-forward svc/rabbitmq 15672:15672 -n reservas
 - Gateway: http://localhost:8080/saude e a documentação das rotas em http://localhost:8080/docs.
 - Painel do RabbitMQ: http://localhost:15672 (usuário `guest`, senha `guest`).
 
+Se o painel mostrar "conexão recusada", o `port-forward` do RabbitMQ não está rodando (ele precisa ficar ativo no terminal). Como o painel abre várias conexões e pode derrubar o túnel, uma alternativa é reabri-lo automaticamente:
+
+```
+while true; do kubectl port-forward svc/rabbitmq 15672:15672 -n reservas; sleep 1; done
+```
+
 ## Testar
+
+Instale as dependências da CLI e dos testes uma vez (no terminal onde roda o Python):
+
+```
+python -m pip install -r cli/requirements.txt
+python -m pip install -r testes/requirements.txt
+```
 
 Com o port-forward do gateway ativo, a CLI e os testes já apontam para `http://localhost:8080`:
 
@@ -129,4 +146,8 @@ Detalhe importante: o Kubernetes injeta sozinho variáveis de ambiente para cada
 | `CrashLoopBackOff` | Veja o motivo com `kubectl logs deployment/NOME-service -n reservas`. |
 | `kubectl` não conecta ao servidor | O minikube parou. Rode `minikube start`; os dados do banco continuam lá. |
 | Tabelas novas não aparecem | Rode `bash k8s/reset-banco.sh`. |
+| `ModuleNotFoundError: No module named 'requests'` | Instale as dependências: `python -m pip install -r cli/requirements.txt`. |
+| `kubectl get pods` não mostra nada | Falta o namespace: use `-n reservas`. |
+| Pods em `CrashLoopBackOff` logo após subir | Normal enquanto o Postgres baixa a imagem e inicia; aguarde alguns minutos. |
+| Painel do RabbitMQ com "conexão recusada" | Suba o `port-forward` do RabbitMQ (veja "Acessar o sistema"). |
 | Erro `$'\r': command not found` ao rodar um `.sh` | O arquivo ficou com quebras de linha do Windows. Rode `sed -i 's/\r$//' k8s/*.sh` e tente de novo. |
