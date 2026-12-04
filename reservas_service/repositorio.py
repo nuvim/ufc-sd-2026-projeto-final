@@ -245,17 +245,18 @@ def criar_reserva_pendente(
     hora: int,
     valor: float,
     forma_pagamento: str,
+    dados_pagamento: str = "",
 ) -> dict:
     conn = obter_conexao()
     cur = conn.cursor()
     try:
         cur.execute(
             """
-            INSERT INTO reservas (usuario_id, espaco_id, data, hora, valor, forma_pagamento, status)
-            VALUES (%s, %s, %s, %s, %s, %s, 'PENDENTE')
+            INSERT INTO reservas (usuario_id, espaco_id, data, hora, valor, forma_pagamento, dados_pagamento, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'PENDENTE')
             RETURNING id
             """,
-            (usuario_id, espaco_id, data_alvo, hora, valor, forma_pagamento),
+            (usuario_id, espaco_id, data_alvo, hora, valor, forma_pagamento, dados_pagamento),
         )
         reserva_id = cur.fetchone()[0]
         cur.execute(
@@ -311,6 +312,51 @@ def atualizar_status_reserva(
         cur.close()
         conn.close()
 
+def processar_reservas_pendentes(processar, limite: int = 20, atraso_segundos: int = 10) -> list[dict]:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    atualizadas = []
+    try:
+        cur.execute(
+            """
+            SELECT r.id, r.usuario_id, r.espaco_id, e.nome, r.data, r.hora,
+                   r.valor, r.forma_pagamento, r.status, r.motivo, r.criado_em,
+                   r.dados_pagamento
+            FROM reservas r
+            JOIN espacos e ON e.id = r.espaco_id
+            WHERE r.status = 'PENDENTE'
+              AND r.criado_em < NOW() - make_interval(secs => %s)
+            ORDER BY r.criado_em, r.id
+            LIMIT %s
+            FOR UPDATE OF r SKIP LOCKED
+            """,
+            (atraso_segundos, limite),
+        )
+        for linha in cur.fetchall():
+            reserva = _linha_para_reserva(linha)
+            reserva["dados_pagamento"] = linha[11]
+
+            resultado = processar(reserva)
+            if resultado is None:
+                continue
+
+            novo_status, motivo = resultado
+            cur.execute(
+                "UPDATE reservas SET status = %s, motivo = %s WHERE id = %s",
+                (novo_status, motivo, reserva["id"]),
+            )
+            reserva["status"] = novo_status
+            reserva["motivo"] = motivo
+            reserva.pop("dados_pagamento")
+            atualizadas.append(reserva)
+        conn.commit()
+        return atualizadas
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
 
 def buscar_reserva(reserva_id: int) -> dict | None:
     conn = obter_conexao()
@@ -405,6 +451,120 @@ def cancelar_reserva(reserva_id: int) -> tuple[dict | None, bool]:
         return _linha_para_reserva(linha), mudou_agora
     except ReservaRecusadaNaoCancelavelError:
         raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+def gravar_evento_outbox(routing_key: str, payload: dict) -> int:
+    import json
+
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            INSERT INTO eventos_outbox (routing_key, payload)
+            VALUES (%s, %s::jsonb)
+            RETURNING id
+            """,
+            (routing_key, json.dumps(payload)),
+        )
+        evento_id = cur.fetchone()[0]
+        conn.commit()
+        return evento_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def marcar_outbox_enviado(evento_id: int) -> None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            UPDATE eventos_outbox
+            SET status = 'ENVIADO', enviado_em = NOW()
+            WHERE id = %s
+            """,
+            (evento_id,),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def registrar_falha_outbox(evento_id: int, erro: str) -> None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            UPDATE eventos_outbox
+            SET tentativas = tentativas + 1, ultimo_erro = %s
+            WHERE id = %s
+            """,
+            (erro[:500], evento_id),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def processar_outbox_pendentes(publicar, limite: int = 50, atraso_segundos: int = 10) -> int:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    enviados = 0
+    try:
+        cur.execute(
+            """
+            SELECT id, routing_key, payload
+            FROM eventos_outbox
+            WHERE status = 'PENDENTE'
+              AND criado_em < NOW() - make_interval(secs => %s)
+            ORDER BY criado_em, id
+            LIMIT %s
+            FOR UPDATE SKIP LOCKED
+            """,
+            (atraso_segundos, limite),
+        )
+        for evento_id, routing_key, payload in cur.fetchall():
+            try:
+                publicar(routing_key, payload)
+                cur.execute(
+                    """
+                    UPDATE eventos_outbox
+                    SET status = 'ENVIADO', enviado_em = NOW()
+                    WHERE id = %s
+                    """,
+                    (evento_id,),
+                )
+                enviados += 1
+            except Exception as exc:
+                cur.execute(
+                    """
+                    UPDATE eventos_outbox
+                    SET tentativas = tentativas + 1, ultimo_erro = %s
+                    WHERE id = %s
+                    """,
+                    (str(exc)[:500], evento_id),
+                )
+        conn.commit()
+        return enviados
     except Exception:
         conn.rollback()
         raise

@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime
 import logging
 import os
+import threading
 import time
 from zoneinfo import ZoneInfo
 
@@ -39,11 +40,40 @@ def aguardar_banco(tentativas: int = 15, intervalo: float = 2.0) -> None:
             time.sleep(intervalo)
     raise RuntimeError("nao foi possivel conectar ao reservas_db")
 
+INTERVALO_WORKER_SEGUNDOS = 5.0
+
+def _loop_worker(parar: threading.Event) -> None:
+    """Reprocessa reservas PENDENTE e eventos PENDENTE da outbox periodicamente."""
+    logger.info("worker de reprocessamento iniciado")
+    while not parar.is_set():
+        try:
+            reprocessar_reservas_pendentes()
+        except Exception as exc:
+            logger.error("worker: falha ao reprocessar reservas pendentes: %s", exc)
+        try:
+            enviados = publicador.reprocessar_outbox()
+            if enviados:
+                logger.info("worker: %s evento(s) da outbox republicado(s)", enviados)
+        except Exception as exc:
+            logger.error("worker: falha ao reprocessar outbox: %s", exc)
+        parar.wait(INTERVALO_WORKER_SEGUNDOS)
+    logger.info("worker de reprocessamento encerrado")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     aguardar_banco()
+    parar = threading.Event()
+    worker = threading.Thread(
+        target=_loop_worker,
+        args=(parar,),
+        daemon=True,
+        name="worker-reprocessamento",
+    )
+    worker.start()
     yield
+    parar.set()
+    worker.join(timeout=5)
 
 
 app = FastAPI(title="reservas_service", lifespan=lifespan)
@@ -233,6 +263,53 @@ def obter_disponibilidade(espaco_id: int, data: str):
         "horas_ocupadas": sorted(ocupadas),
     }
 
+def _validar_reserva_pendente(reserva: dict) -> tuple[str, str | None] | None:
+    """Decide o destino de uma reserva PENDENTE. None = tentar de novo depois."""
+    data_reserva = date.fromisoformat(reserva["data"])
+    inicio = datetime(
+        data_reserva.year, data_reserva.month, data_reserva.day, reserva["hora"], tzinfo=FUSO
+    )
+    if inicio <= datetime.now(FUSO):
+        return "RECUSADA", "prazo expirado antes da validacao"
+
+    try:
+        usuario = usuarios_cliente.obter_usuario(reserva["usuario_id"])
+    except usuarios_cliente.UsuarioNaoEncontradoError:
+        return "RECUSADA", "usuario nao encontrado"
+    except usuarios_cliente.ServicoUsuariosIndisponivelError as exc:
+        logger.warning("reprocessamento: usuarios indisponivel reserva_id=%s: %s", reserva["id"], exc)
+        return None
+
+    reservas_semana = repositorio.contar_reservas_semana_socio(reserva["usuario_id"], data_reserva)
+
+    try:
+        aprovado, motivo = validacao_cliente.solicitar_validacao(
+            reserva_id=reserva["id"],
+            usuario_id=reserva["usuario_id"],
+            valor=reserva["valor"],
+            forma_pagamento=reserva["forma_pagamento"],
+            dados_pagamento=reserva["dados_pagamento"],
+            plano=usuario["plano"],
+            pendencia=usuario["pendencia"],
+            reservas_semana=reservas_semana,
+        )
+    except validacao_cliente.ValidacaoIndisponivelError as exc:
+        logger.warning("reprocessamento: validacao indisponivel reserva_id=%s: %s", reserva["id"], exc)
+        return None
+
+    if not aprovado:
+        return "RECUSADA", motivo
+    return "CONFIRMADA", None
+
+def reprocessar_reservas_pendentes() -> int:
+    """Revalida reservas PENDENTE. Retorna quantas mudaram de status."""
+    atualizadas = repositorio.processar_reservas_pendentes(_validar_reserva_pendente)
+    for reserva in atualizadas:
+        logger.info(
+            "reserva pendente reprocessada id=%s status=%s", reserva["id"], reserva["status"]
+        )
+        publicador.publicar_evento_reserva(reserva)
+    return len(atualizadas)
 
 @app.post("/reservas")
 def criar_reserva(
@@ -276,6 +353,7 @@ def criar_reserva(
             hora=dados.hora,
             valor=espaco["preco_hora"],
             forma_pagamento=forma,
+            dados_pagamento=dados.dados_pagamento,
         )
     except repositorio.HorarioIndisponivelError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
