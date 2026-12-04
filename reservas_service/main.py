@@ -22,7 +22,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("reservas_service")
 
-TIPOS_ESPACO = {"QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO"}
+TIPOS_ESPACO = {"QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO", "LABORATORIO"}
 FORMAS_PAGAMENTO = {"PIX", "CARTAO", "PLANO_SOCIO"}
 STATUS_RESERVA = {"PENDENTE", "CONFIRMADA", "RECUSADA", "CANCELADA"}
 FUSO = ZoneInfo(os.getenv("TZ", "America/Fortaleza"))
@@ -281,6 +281,7 @@ def _validar_reserva_pendente(reserva: dict) -> tuple[str, str | None] | None:
         return None
 
     reservas_semana = repositorio.contar_reservas_semana_socio(reserva["usuario_id"], data_reserva)
+    espaco = repositorio.buscar_espaco(reserva["espaco_id"])
 
     try:
         aprovado, motivo = validacao_cliente.solicitar_validacao(
@@ -292,6 +293,7 @@ def _validar_reserva_pendente(reserva: dict) -> tuple[str, str | None] | None:
             plano=usuario["plano"],
             pendencia=usuario["pendencia"],
             reservas_semana=reservas_semana,
+            tipo_espaco=espaco["tipo"],
         )
     except validacao_cliente.ValidacaoIndisponivelError as exc:
         logger.warning("reprocessamento: validacao indisponivel reserva_id=%s: %s", reserva["id"], exc)
@@ -368,6 +370,7 @@ def criar_reserva(
             plano=usuario["plano"],
             pendencia=usuario["pendencia"],
             reservas_semana=reservas_semana,
+            tipo_espaco=espaco["tipo"],
         )
     except validacao_cliente.ValidacaoIndisponivelError as exc:
         logger.error("validacao indisponivel para reserva_id=%s: %s", pendente["id"], exc)

@@ -140,7 +140,7 @@ def construir_parser() -> argparse.ArgumentParser:
     p_criar_esp.add_argument(
         "--tipo",
         required=True,
-        choices=["QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO"],
+        choices=["QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO", "LABORATORIO"],
     )
     p_criar_esp.add_argument("--capacidade", type=int, required=True)
     p_criar_esp.add_argument("--preco", type=float, required=True)

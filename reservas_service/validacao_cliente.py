@@ -20,6 +20,7 @@ def solicitar_validacao(
     plano: str,
     pendencia: bool,
     reservas_semana: int,
+    tipo_espaco: str = "",
 ) -> tuple[bool, str | None]:
     pedido = {
         "tipo": "validar_reserva",
@@ -31,6 +32,7 @@ def solicitar_validacao(
         "plano": plano,
         "pendencia": pendencia,
         "reservas_semana": reservas_semana,
+        "tipo_espaco": tipo_espaco,
     }
     carga = (json.dumps(pedido) + "\n").encode("utf-8")
 

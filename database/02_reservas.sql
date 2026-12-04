@@ -4,7 +4,7 @@ SET ROLE reservas_app;
 CREATE TABLE espacos (
   id SERIAL PRIMARY KEY,
   nome TEXT NOT NULL,
-  tipo TEXT NOT NULL CHECK (tipo IN ('QUADRA_FUTSAL', 'QUADRA_VOLEI', 'SALA_ESTUDO', 'SALA_REUNIAO')),
+  tipo TEXT NOT NULL CHECK (tipo IN ('QUADRA_FUTSAL', 'QUADRA_VOLEI', 'SALA_ESTUDO', 'SALA_REUNIAO', 'LABORATORIO')),
   capacidade INT NOT NULL CHECK (capacidade > 0),
   preco_hora NUMERIC(8,2) NOT NULL CHECK (preco_hora > 0),
   abre INT NOT NULL CHECK (abre >= 0 AND abre <= 23),
@@ -53,6 +53,8 @@ INSERT INTO espacos (nome, tipo, capacidade, preco_hora, abre, fecha) VALUES
   ('Quadra de volei', 'QUADRA_VOLEI', 12, 60.00, 8, 22),
   ('Sala de estudo A', 'SALA_ESTUDO', 6, 15.00, 7, 21),
   ('Sala de estudo B', 'SALA_ESTUDO', 6, 15.00, 7, 21),
-  ('Sala de reuniao', 'SALA_REUNIAO', 10, 40.00, 8, 18);
+  ('Sala de reuniao', 'SALA_REUNIAO', 10, 40.00, 8, 18),
+  ('Laboratorio de Redes', 'LABORATORIO', 20, 30.00, 8, 18),
+  ('Laboratorio de Hardware', 'LABORATORIO', 15, 30.00, 8, 18);
 
 RESET ROLE;
