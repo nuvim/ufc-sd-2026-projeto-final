@@ -48,6 +48,25 @@ CREATE TABLE eventos_outbox (
 CREATE INDEX idx_outbox_pendentes ON eventos_outbox (status, criado_em)
   WHERE status = 'PENDENTE';
 
+CREATE TABLE lista_espera (
+  id SERIAL PRIMARY KEY,
+  usuario_id INT NOT NULL,
+  espaco_id INT NOT NULL REFERENCES espacos(id),
+  data DATE NOT NULL,
+  hora INT NOT NULL CHECK (hora >= 0 AND hora <= 23),
+  status TEXT NOT NULL CHECK (status IN ('AGUARDANDO', 'NOTIFICADO', 'CANCELADO')) DEFAULT 'AGUARDANDO',
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- impede o mesmo usuario de entrar duas vezes na mesma vaga enquanto aguarda
+CREATE UNIQUE INDEX uk_espera_ativa
+  ON lista_espera (espaco_id, data, hora, usuario_id)
+  WHERE status = 'AGUARDANDO';
+
+CREATE INDEX idx_espera_fila
+  ON lista_espera (espaco_id, data, hora, criado_em)
+  WHERE status = 'AGUARDANDO';
+
 INSERT INTO espacos (nome, tipo, capacidade, preco_hora, abre, fecha) VALUES
   ('Quadra de futsal 1', 'QUADRA_FUTSAL', 10, 80.00, 8, 22),
   ('Quadra de volei', 'QUADRA_VOLEI', 12, 60.00, 8, 22),

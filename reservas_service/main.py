@@ -117,6 +117,12 @@ class ReservaCriar(BaseModel):
     dados_pagamento: str = ""
 
 
+class EsperaCriar(BaseModel):
+    espaco_id: int
+    data: str
+    hora: int
+
+
 def _exigir_usuario(x_usuario_id: int | None, x_papel: str | None) -> tuple[int, str]:
     papel = (x_papel or "").strip().upper()
     if x_usuario_id is None or x_usuario_id <= 0 or papel not in ("CLIENTE", "ADMIN"):
@@ -453,4 +459,64 @@ def cancelar_reserva(
     if mudou:
         logger.info("reserva cancelada id=%s por usuario_id=%s", reserva_id, usuario_id)
         publicador.publicar_evento_reserva(cancelada)
+        espera = repositorio.notificar_proximo_da_fila(
+            cancelada["espaco_id"], date.fromisoformat(cancelada["data"]), cancelada["hora"]
+        )
+        if espera:
+            logger.info("vaga liberada, avisando usuario_id=%s da lista de espera", espera["usuario_id"])
+            publicador.publicar_vaga_liberada(cancelada, espera)
     return cancelada
+
+
+@app.post("/lista-espera", status_code=201)
+def entrar_lista_espera(
+    dados: EsperaCriar,
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, _ = _exigir_usuario(x_usuario_id, x_papel)
+    data_alvo = _converter_data(dados.data)
+    if data_alvo < datetime.now(FUSO).date():
+        raise HTTPException(status_code=400, detail="data passada")
+
+    espaco = repositorio.buscar_espaco(dados.espaco_id)
+    if not espaco:
+        raise HTTPException(status_code=404, detail="espaco nao encontrado")
+    if not espaco["ativo"]:
+        raise HTTPException(status_code=400, detail="espaco inativo")
+    if dados.hora < espaco["abre"] or dados.hora >= espaco["fecha"]:
+        raise HTTPException(status_code=400, detail="hora fora do funcionamento do espaco")
+
+    try:
+        espera = repositorio.entrar_lista_espera(usuario_id, espaco["id"], data_alvo, dados.hora)
+    except repositorio.ListaEsperaError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    logger.info("usuario_id=%s entrou na lista de espera id=%s", usuario_id, espera["id"])
+    return espera
+
+
+@app.get("/lista-espera")
+def listar_lista_espera(
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, papel = _exigir_usuario(x_usuario_id, x_papel)
+    filtro_usuario = None if papel == "ADMIN" else usuario_id
+    return repositorio.listar_lista_espera(usuario_id=filtro_usuario)
+
+
+@app.delete("/lista-espera/{espera_id}")
+def sair_lista_espera(
+    espera_id: int,
+    x_usuario_id: int | None = Header(default=None),
+    x_papel: str | None = Header(default=None),
+):
+    usuario_id, papel = _exigir_usuario(x_usuario_id, x_papel)
+    atual = repositorio.buscar_espera(espera_id)
+    if not atual:
+        raise HTTPException(status_code=404, detail="inscricao na lista de espera nao encontrada")
+    if papel != "ADMIN" and atual["usuario_id"] != usuario_id:
+        raise HTTPException(status_code=403, detail="acesso negado a inscricao de outro usuario")
+
+    return repositorio.sair_lista_espera(espera_id)

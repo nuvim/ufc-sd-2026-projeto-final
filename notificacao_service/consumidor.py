@@ -35,6 +35,11 @@ def _montar_texto(evento: dict) -> str:
         return f"Reserva #{reserva_id} recusada ({espaco} em {data} as {hora}h): {detalhe}"
     if status == "CANCELADA":
         return f"Reserva #{reserva_id} cancelada: {espaco} em {data} as {hora}h"
+    if status == "VAGA_LIBERADA":
+        return (
+            f"Vaga liberada! {espaco} em {data} as {hora}h ficou disponivel "
+            f"(origem: reserva #{reserva_id})"
+        )
     return f"Reserva #{reserva_id} atualizada para {status}: {espaco} em {data} as {hora}h"
 
 

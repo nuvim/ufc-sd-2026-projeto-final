@@ -571,3 +571,154 @@ def processar_outbox_pendentes(publicar, limite: int = 50, atraso_segundos: int 
     finally:
         cur.close()
         conn.close()
+
+
+
+class ListaEsperaError(Exception):
+    pass
+
+
+SELECT_ESPERA = """
+    SELECT l.id, l.usuario_id, l.espaco_id, e.nome, l.data, l.hora, l.status, l.criado_em
+    FROM lista_espera l
+    JOIN espacos e ON e.id = l.espaco_id
+"""
+
+
+def _linha_para_espera(linha) -> dict:
+    return {
+        "id": linha[0],
+        "usuario_id": linha[1],
+        "espaco_id": linha[2],
+        "espaco_nome": linha[3],
+        "data": linha[4].isoformat(),
+        "hora": linha[5],
+        "status": linha[6],
+        "criado_em": linha[7].isoformat(),
+    }
+
+
+def entrar_lista_espera(usuario_id: int, espaco_id: int, data_alvo: date, hora: int) -> dict:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT usuario_id
+            FROM reservas
+            WHERE espaco_id = %s AND data = %s AND hora = %s
+              AND status IN ('PENDENTE', 'CONFIRMADA')
+            FOR SHARE
+            """,
+            (espaco_id, data_alvo, hora),
+        )
+        ocupante = cur.fetchone()
+        if not ocupante:
+            raise ListaEsperaError("horario livre, faca a reserva diretamente")
+        if ocupante[0] == usuario_id:
+            raise ListaEsperaError("voce ja possui a reserva deste horario")
+
+        cur.execute(
+            """
+            INSERT INTO lista_espera (usuario_id, espaco_id, data, hora)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+            """,
+            (usuario_id, espaco_id, data_alvo, hora),
+        )
+        espera_id = cur.fetchone()[0]
+        cur.execute(SELECT_ESPERA + " WHERE l.id = %s", (espera_id,))
+        linha = cur.fetchone()
+        conn.commit()
+        return _linha_para_espera(linha)
+    except errors.UniqueViolation as exc:
+        conn.rollback()
+        raise ListaEsperaError("voce ja esta na lista de espera deste horario") from exc
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def listar_lista_espera(usuario_id: int | None = None) -> list[dict]:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        if usuario_id is None:
+            cur.execute(SELECT_ESPERA + " WHERE l.status = 'AGUARDANDO' ORDER BY l.data, l.hora, l.id")
+        else:
+            cur.execute(
+                SELECT_ESPERA
+                + " WHERE l.status = 'AGUARDANDO' AND l.usuario_id = %s ORDER BY l.data, l.hora, l.id",
+                (usuario_id,),
+            )
+        return [_linha_para_espera(linha) for linha in cur.fetchall()]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def buscar_espera(espera_id: int) -> dict | None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(SELECT_ESPERA + " WHERE l.id = %s", (espera_id,))
+        linha = cur.fetchone()
+        return _linha_para_espera(linha) if linha else None
+    finally:
+        cur.close()
+        conn.close()
+
+
+def sair_lista_espera(espera_id: int) -> dict | None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "UPDATE lista_espera SET status = 'CANCELADO' WHERE id = %s AND status = 'AGUARDANDO'",
+            (espera_id,),
+        )
+        cur.execute(SELECT_ESPERA + " WHERE l.id = %s", (espera_id,))
+        linha = cur.fetchone()
+        conn.commit()
+        return _linha_para_espera(linha) if linha else None
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def notificar_proximo_da_fila(espaco_id: int, data_alvo: date, hora: int) -> dict | None:
+    conn = obter_conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT id
+            FROM lista_espera
+            WHERE espaco_id = %s AND data = %s AND hora = %s AND status = 'AGUARDANDO'
+            ORDER BY criado_em ASC, id ASC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (espaco_id, data_alvo, hora),
+        )
+        primeiro = cur.fetchone()
+        if not primeiro:
+            conn.rollback()
+            return None
+        cur.execute("UPDATE lista_espera SET status = 'NOTIFICADO' WHERE id = %s", (primeiro[0],))
+        cur.execute(SELECT_ESPERA + " WHERE l.id = %s", (primeiro[0],))
+        linha = cur.fetchone()
+        conn.commit()
+        return _linha_para_espera(linha)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
