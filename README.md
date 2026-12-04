@@ -2,7 +2,7 @@
 
 Projeto final da disciplina de Sistemas Distribuidos (UFC, Campus de Crateus).
 
-Aplicacao distribuida em microsservicos independentes para reserva de quadras esportivas e salas de estudo ou reuniao. O sistema integra quatro mecanismos de comunicacao (HTTP/REST, gRPC, Sockets TCP e RabbitMQ), adota isolamento de banco de dados por servico no PostgreSQL e e orquestrado integralmente via Docker Compose.
+Aplicacao distribuida em microsservicos independentes para reserva de quadras esportivas, salas de estudo ou reuniao e laboratorios. O sistema integra quatro mecanismos de comunicacao (HTTP/REST, gRPC, Sockets TCP e RabbitMQ), adota isolamento de banco de dados por servico no PostgreSQL e e orquestrado integralmente via Docker Compose.
 
 ## Arquitetura
 
@@ -84,16 +84,26 @@ docker compose run --rm cli reservar --espaco 1 --data 2026-12-10 --hora 18 --pa
 docker compose run --rm cli minhas-reservas
 docker compose run --rm cli notificacoes
 docker compose run --rm cli cancelar --id 1
+
+# lista de espera de um horario ocupado
+docker compose run --rm cli entrar-espera --espaco 1 --data 2026-12-10 --hora 18
+docker compose run --rm cli minha-espera
+docker compose run --rm cli sair-espera --id 1
 docker compose run --rm cli logout
 
 # comandos exclusivos para papel ADMIN
 docker compose run --rm cli login --email gusttavo@reservas.local --senha 123456
 docker compose run --rm cli usuarios
 docker compose run --rm cli criar-espaco --nome "Quadra de Areia" --tipo QUADRA_VOLEI --capacidade 12 --preco 50 --abre 8 --fecha 20
-docker compose run --rm cli remover-espaco --id 6
+docker compose run --rm cli remover-espaco --id 8
 docker compose run --rm cli definir-plano --id 2 --plano BASICO
 docker compose run --rm cli definir-pendencia --id 5 --ativa nao
 ```
+
+## Laboratorios e lista de espera
+
+- Novo tipo de espaco `LABORATORIO` (ids `6` e `7`). So pode reservar quem tem plano `BASICO` ou `PREMIUM`.
+- Se o horario estiver ocupado, o cliente entra na lista de espera. Quando a reserva for cancelada, o primeiro da fila recebe uma notificacao de vaga liberada (evento `reserva.vaga_liberada`).
 
 Um roteiro completo de apresentacao com a sequencia de comandos e saidas esperadas esta em `docs/demonstracao.md`.
 
@@ -131,7 +141,7 @@ pytest -v testes/test_regras.py
 2. Testes de fluxo integrado e de concorrencia (com os containers em execucao):
 
 ```powershell
-pytest -v testes/test_fluxo.py testes/test_concorrencia.py
+pytest -v testes/test_fluxo.py testes/test_concorrencia.py testes/test_lista_espera.py
 ```
 
 Caso `GATEWAY_PORT` tenha sido alterada no ambiente, defina `GATEWAY_URL` apontando para o endereco correspondente antes de rodar o `pytest`.
