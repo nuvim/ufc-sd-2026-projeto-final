@@ -135,12 +135,24 @@ def construir_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("notificacoes", help="Lista as notificacoes recebidas")
 
+    p_ent_esp = sub.add_parser(
+        "entrar-espera", help="Entra na lista de espera de um horario ja ocupado"
+    )
+    p_ent_esp.add_argument("--espaco", type=int, required=True)
+    p_ent_esp.add_argument("--data", required=True, help="Data no formato AAAA-MM-DD")
+    p_ent_esp.add_argument("--hora", type=int, required=True, help="Hora inteira de inicio (0 a 23)")
+
+    sub.add_parser("minha-espera", help="Lista suas inscricoes ativas na lista de espera")
+
+    p_sair_esp = sub.add_parser("sair-espera", help="Sai da lista de espera pelo identificador")
+    p_sair_esp.add_argument("--id", "--espera", dest="id", type=int, required=True)
+
     p_criar_esp = sub.add_parser("criar-espaco", help="[ADMIN] Cadastra um novo espaco")
     p_criar_esp.add_argument("--nome", required=True)
     p_criar_esp.add_argument(
         "--tipo",
         required=True,
-        choices=["QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO"],
+        choices=["QUADRA_FUTSAL", "QUADRA_VOLEI", "SALA_ESTUDO", "SALA_REUNIAO", "LABORATORIO"],
     )
     p_criar_esp.add_argument("--capacidade", type=int, required=True)
     p_criar_esp.add_argument("--preco", type=float, required=True)
@@ -306,6 +318,42 @@ def executar() -> None:
                 for n in itens
             ]
             imprimir_tabela(["ID", "RESERVA", "STATUS", "QUANDO", "MENSAGEM"], linhas)
+
+        case "entrar-espera":
+            codigo, e = chamar_gateway(
+                "POST",
+                "/lista-espera",
+                corpo={"espaco_id": args.espaco, "data": args.data, "hora": args.hora},
+            )
+            if codigo != 201:
+                tratar_erro(codigo, e)
+            print(
+                f"Inscricao #{e['id']} na lista de espera: {e['espaco_nome']} em {e['data']} "
+                f"as {e['hora']:02d}h"
+            )
+
+        case "minha-espera":
+            codigo, itens = chamar_gateway("GET", "/lista-espera")
+            if codigo != 200:
+                tratar_erro(codigo, itens)
+            linhas = [
+                [
+                    str(e["id"]),
+                    str(e["usuario_id"]),
+                    e["espaco_nome"],
+                    e["data"],
+                    f"{e['hora']:02d}h",
+                    e["status"],
+                ]
+                for e in itens
+            ]
+            imprimir_tabela(["ID", "USR", "ESPACO", "DATA", "HORA", "STATUS"], linhas)
+
+        case "sair-espera":
+            codigo, e = chamar_gateway("DELETE", f"/lista-espera/{args.id}")
+            if codigo != 200:
+                tratar_erro(codigo, e)
+            print(f"Inscricao #{e['id']} na lista de espera com status: {e['status']}")
 
         case "criar-espaco":
             codigo, criado = chamar_gateway(

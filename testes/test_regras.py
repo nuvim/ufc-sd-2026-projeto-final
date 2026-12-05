@@ -127,3 +127,21 @@ def test_levanta_erro_para_tipo_ou_forma_invalida():
     with pytest.raises(PedidoInvalidoError):
         validar(pedido_forma)
 
+
+
+def test_recusa_laboratorio_sem_plano():
+    pedido = _pedido_base(tipo_espaco="LABORATORIO", plano="NENHUM")
+
+    aprovado, motivo = validar(pedido)
+
+    assert aprovado is False
+    assert motivo == "laboratorio exige plano de socio BASICO ou PREMIUM"
+
+
+def test_aprova_laboratorio_com_plano_basico():
+    pedido = _pedido_base(tipo_espaco="LABORATORIO", plano="BASICO")
+
+    aprovado, motivo = validar(pedido)
+
+    assert aprovado is True
+    assert motivo is None

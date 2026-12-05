@@ -99,6 +99,12 @@ class ReservaCriarEntrada(BaseModel):
     dados_pagamento: str = ""
 
 
+class EsperaCriarEntrada(BaseModel):
+    espaco_id: int
+    data: str
+    hora: int
+
+
 def _usuario_dict(u: usuarios_pb2.Usuario) -> dict:
     return {
         "id": u.id,
@@ -474,6 +480,49 @@ def cancelar_reserva(
     return _repassar_http(
         "DELETE",
         f"{RESERVAS_URL}/reservas/{reserva_id}",
+        "reservas",
+        usuario_id=usuario_id,
+        papel=papel,
+    )
+
+
+@app.post("/lista-espera")
+def entrar_lista_espera(
+    dados: EsperaCriarEntrada,
+    authorization: str | None = Header(default=None),
+):
+    _, usuario_id, papel = _autenticar(authorization)
+    return _repassar_http(
+        "POST",
+        f"{RESERVAS_URL}/lista-espera",
+        "reservas",
+        corpo=dados.model_dump(),
+        usuario_id=usuario_id,
+        papel=papel,
+    )
+
+
+@app.get("/lista-espera")
+def listar_lista_espera(authorization: str | None = Header(default=None)):
+    _, usuario_id, papel = _autenticar(authorization)
+    return _repassar_http(
+        "GET",
+        f"{RESERVAS_URL}/lista-espera",
+        "reservas",
+        usuario_id=usuario_id,
+        papel=papel,
+    )
+
+
+@app.delete("/lista-espera/{espera_id}")
+def sair_lista_espera(
+    espera_id: int,
+    authorization: str | None = Header(default=None),
+):
+    _, usuario_id, papel = _autenticar(authorization)
+    return _repassar_http(
+        "DELETE",
+        f"{RESERVAS_URL}/lista-espera/{espera_id}",
         "reservas",
         usuario_id=usuario_id,
         papel=papel,

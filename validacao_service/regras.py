@@ -44,6 +44,10 @@ def validar(pedido: dict) -> tuple[bool, str | None]:
     if valor <= 0:
         return False, "valor da reserva invalido"
 
+    tipo_espaco = str(pedido.get("tipo_espaco", "")).upper()
+    if tipo_espaco == "LABORATORIO" and plano == "NENHUM":
+        return False, "laboratorio exige plano de socio BASICO ou PREMIUM"
+
     if forma == "PLANO_SOCIO":
         if plano == "NENHUM":
             return False, "usuario nao possui plano de socio ativo"

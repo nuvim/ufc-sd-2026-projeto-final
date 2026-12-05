@@ -118,3 +118,17 @@ def publicar_evento_reserva(reserva: dict) -> None:
 
 def reprocessar_outbox() -> int:
     return repositorio.processar_outbox_pendentes(_publicar_no_rabbit)
+
+
+def publicar_vaga_liberada(reserva: dict, espera: dict) -> None:
+    evento = {
+        "reserva_id": reserva["id"],
+        "usuario_id": espera["usuario_id"],
+        "status": "VAGA_LIBERADA",
+        "espaco": reserva["espaco_nome"],
+        "data": reserva["data"],
+        "hora": reserva["hora"],
+        "motivo": "vaga liberada por cancelamento",
+        "quando": datetime.now(timezone.utc).isoformat(),
+    }
+    publicar_evento("reserva.vaga_liberada", evento)

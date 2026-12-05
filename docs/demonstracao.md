@@ -44,7 +44,7 @@ docker compose run --rm cli disponibilidade --espaco 1 --data 2026-12-10
 Saida esperada:
 - `Login realizado: Ana (CLIENTE, plano NENHUM)` (validado no `users_service` via gRPC e salvo no volume `sessao_cli`).
 - Tabela com os dados da usuaria autenticada.
-- Tabela com os cinco espacos iniciais e seus horarios de funcionamento.
+- Tabela com os sete espacos iniciais e seus horarios de funcionamento.
 - Grade do espaco `1` (`Quadra de futsal 1`) listando `08h` a `21h` como livres e nenhum horario ocupado.
 
 ## 3. Reserva confirmada ponta a ponta (~1 min)
@@ -172,3 +172,19 @@ Saida esperada:
 - Com `ana@reservas.local`: `Erro (403): acesso restrito a administradores`.
 - Com `gusttavo@reservas.local` (`ADMIN`): tabela completa de usuarios cadastrados, planos e situacao financeira, seguida do encerramento da sessao.
 
+## 9. Laboratorios e lista de espera (~2 min)
+
+```powershell
+docker compose run --rm cli login --email ana@reservas.local --senha 123456
+docker compose run --rm cli reservar --espaco 6 --data 2026-12-11 --hora 10 --pagamento PIX
+docker compose run --rm cli reservar --espaco 1 --data 2026-12-11 --hora 18 --pagamento PIX
+```
+
+A reserva no laboratorio e recusada (Ana nao tem plano) e a da quadra e confirmada.
+
+```powershell
+docker compose run --rm cli login --email bruno@reservas.local --senha 123456
+docker compose run --rm cli entrar-espera --espaco 1 --data 2026-12-11 --hora 18
+```
+
+Bruno entra na fila. Depois Ana cancela a reserva (`cancelar --id N`) e o Bruno ve a vaga liberada em `notificacoes`.
