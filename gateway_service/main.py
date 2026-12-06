@@ -24,20 +24,44 @@ NOTIFICACAO_URL = os.getenv("NOTIFICACAO_URL", "http://notificacao_service:8001"
 
 GRPC_TIMEOUT = 3.0
 HTTP_TIMEOUT = 5.0
+GRPC_OPCOES = [
+    ("grpc.initial_reconnect_backoff_ms", 500),
+    ("grpc.min_reconnect_backoff_ms", 500),
+    ("grpc.max_reconnect_backoff_ms", 2000),
+    ("grpc.dns_min_time_between_resolutions_ms", 1000),
+]
 
 _stub_lock = threading.Lock()
+_canal_usuarios_unico = None
 _stub_usuarios_unico = None
 
 
 def _stub_usuarios():
     """Canal gRPC unico, criado uma vez e reaproveitado por todas as chamadas."""
-    global _stub_usuarios_unico
+    global _canal_usuarios_unico, _stub_usuarios_unico
     if _stub_usuarios_unico is None:
         with _stub_lock:
             if _stub_usuarios_unico is None:
-                canal = grpc.insecure_channel(USERS_GRPC_ADDR)
-                _stub_usuarios_unico = usuarios_pb2_grpc.UsuariosStub(canal)
+                _canal_usuarios_unico = grpc.insecure_channel(
+                    USERS_GRPC_ADDR,
+                    options=GRPC_OPCOES,
+                )
+                _stub_usuarios_unico = usuarios_pb2_grpc.UsuariosStub(_canal_usuarios_unico)
     return _stub_usuarios_unico
+
+
+def _resetar_stub() -> None:
+    # descarta o canal preso apos queda do servico para forcar nova conexao
+    global _canal_usuarios_unico, _stub_usuarios_unico
+    with _stub_lock:
+        canal_antigo = _canal_usuarios_unico
+        _canal_usuarios_unico = None
+        _stub_usuarios_unico = None
+    if canal_antigo is not None:
+        try:
+            canal_antigo.close()
+        except Exception:
+            pass
 
 
 app = FastAPI(title="gateway_service")
@@ -128,6 +152,7 @@ def _traduzir_erro_grpc(exc: grpc.RpcError) -> HTTPException:
     if codigo in mapa:
         return HTTPException(status_code=mapa[codigo], detail=detalhe)
     if codigo in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED):
+        _resetar_stub()
         logger.error("users_service indisponivel (%s): %s", codigo.name, detalhe)
         return HTTPException(status_code=503, detail="servico de usuarios indisponivel")
     logger.error("falha inesperada no grpc (%s): %s", codigo.name, detalhe)
@@ -141,14 +166,19 @@ def _autenticar(authorization: str | None) -> tuple[str, int, str]:
     if not token:
         raise HTTPException(status_code=401, detail="token de autenticacao ausente")
 
-    try:
-        stub = _stub_usuarios()
-        info = stub.ValidarToken(
-            usuarios_pb2.TokenPedido(token=token),
-            timeout=GRPC_TIMEOUT,
-        )
-    except grpc.RpcError as exc:
-        raise _traduzir_erro_grpc(exc) from exc
+    for tentativa in range(2):
+        try:
+            stub = _stub_usuarios()
+            info = stub.ValidarToken(
+                usuarios_pb2.TokenPedido(token=token),
+                timeout=GRPC_TIMEOUT,
+            )
+            break
+        except grpc.RpcError as exc:
+            if exc.code() == grpc.StatusCode.UNAVAILABLE and tentativa == 0:
+                _resetar_stub()
+                continue
+            raise _traduzir_erro_grpc(exc) from exc
 
     if not info.valido:
         raise HTTPException(status_code=401, detail="token invalido ou expirado")
