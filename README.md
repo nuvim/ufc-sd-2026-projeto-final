@@ -2,7 +2,7 @@
 
 Projeto final da disciplina de Sistemas Distribuidos (UFC, Campus de Crateus).
 
-Aplicacao distribuida em microsservicos independentes para reserva de quadras esportivas, salas de estudo ou reuniao e laboratorios. O sistema integra quatro mecanismos de comunicacao (HTTP/REST, gRPC, Sockets TCP e RabbitMQ), adota isolamento de banco de dados por servico no PostgreSQL e e orquestrado integralmente via Docker Compose.
+Aplicacao distribuida em microsservicos independentes para reserva de quadras esportivas, salas de estudo ou reuniao e laboratorios. O sistema integra quatro mecanismos de comunicacao (HTTP/REST, gRPC, Sockets TCP e RabbitMQ), adota isolamento de banco de dados por servico no PostgreSQL e pode ser implantado com Docker Compose ou Kubernetes (minikube).
 
 ## Arquitetura
 
@@ -23,9 +23,9 @@ cli --HTTP/REST--> gateway_service --gRPC--> users_service --> users_db
 | Componente | Porta interna | Exposta ao host | Comunicacao | Persistencia |
 |---|---|---|---|---|
 | `cli` | n/a | nao (`profile: cli`) | Cliente HTTP/REST | Volume `sessao_cli` (`/root/.reservas`) |
-| `gateway_service` | `8080` | `8080` | Servidor REST; cliente gRPC e REST | Sem banco |
+| `gateway_service` | `8080` | `8080` | Servidor REST; cliente gRPC (canal reutilizado com reset) e REST | Sem banco |
 | `users_service` | `50051` | nao | Servidor gRPC (`proto/usuarios.proto`) | `users_db` (`users_app`) |
-| `reservas_service` | `8000` | nao | Servidor REST; cliente gRPC, Socket TCP e AMQP | `reservas_db` (`reservas_app`) |
+| `reservas_service` | `8000` | nao | Servidor REST; cliente gRPC, Socket TCP e AMQP (outbox + worker) | `reservas_db` (`reservas_app`) |
 | `validacao_service` | `5000` | nao | Servidor Sockets TCP (JSON terminado em `\n`) | Sem banco (stateless) |
 | `notificacao_service` | `8001` | nao | Consumidor RabbitMQ + Servidor REST | `notificacoes_db` (`notificacoes_app`) |
 | `rabbitmq` | `5672` / `15672` | `15672` (painel) | Broker AMQP (exchange `topic` `reservas`) | Fila duravel `notificacoes` |
@@ -52,6 +52,10 @@ Observacao importante sobre os scripts SQL iniciais: o PostgreSQL executa os arq
 docker compose down -v
 docker compose up --build -d
 ```
+
+### Implantacao com Kubernetes (minikube)
+
+O repositorio tambem inclui manifestos completos e scripts auxiliares (`rebuild.sh` e `reset-banco.sh`) para rodar os cinco microsservicos, PostgreSQL (StatefulSet com PVC) e RabbitMQ no namespace `reservas`. Siga o passo a passo em `k8s/README.md`.
 
 ## Contas iniciais de demonstracao
 
@@ -100,10 +104,13 @@ docker compose run --rm cli definir-plano --id 2 --plano BASICO
 docker compose run --rm cli definir-pendencia --id 5 --ativa nao
 ```
 
-## Laboratorios e lista de espera
+## Laboratorios, lista de espera e confiabilidade
 
-- Novo tipo de espaco `LABORATORIO` (ids `6` e `7`). So pode reservar quem tem plano `BASICO` ou `PREMIUM`.
-- Se o horario estiver ocupado, o cliente entra na lista de espera. Quando a reserva for cancelada, o primeiro da fila recebe uma notificacao de vaga liberada (evento `reserva.vaga_liberada`).
+- Novo tipo de espaco `LABORATORIO` (ids `6` e `7`, somando 7 espacos iniciais). So pode reservar quem tem plano `BASICO` ou `PREMIUM`.
+- Se o horario estiver ocupado, o cliente entra na lista de espera (`lista_espera`). Quando a reserva e cancelada, o primeiro da fila recebe uma notificacao de vaga liberada (evento `reserva.vaga_liberada`).
+- Eventos de reserva e de vaga liberada sao gravados na tabela `eventos_outbox` antes da publicacao em segundo plano no RabbitMQ; caso o broker esteja indisponivel, permanecem como `PENDENTE` e sao republicados automaticamente.
+- Um worker periodico no `reservas_service` (ciclo de 5 segundos, janela inicial de 10 segundos com `FOR UPDATE SKIP LOCKED`) revalida reservas `PENDENTE` quando o `validacao_service` retorna e drena eventos pendentes da `eventos_outbox`.
+- Os clientes gRPC em `gateway_service` e `reservas_service` reaproveitam um unico canal e descartam a conexao (`_resetar_stub`) ao detectar indisponibilidade ou timeout, evitando travamento na reconexao apos queda do `users_service`.
 
 Um roteiro completo de apresentacao com a sequencia de comandos e saidas esperadas esta em `docs/demonstracao.md`.
 
@@ -118,7 +125,8 @@ validacao_service/            regras financeiras e de plano via Sockets TCP (500
 notificacao_service/          consumidor RabbitMQ e historico REST (8001)
 cli/                          cliente de linha de comando
 database/                     scripts SQL dos tres bancos isolados e carga inicial
-testes/                       testes unitarios, de fluxo ponta a ponta e de concorrencia
+k8s/                          manifestos Kubernetes (minikube), scripts bash e guia proprio
+testes/                       testes unitarios, fluxo, concorrencia, lista de espera e confiabilidade
 docs/                         roteiro de demonstracao e diagrama da arquitetura
 docker-compose.yml            orquestracao completa dos containers, rede e volumes
 .env.example                  variaveis de ambiente com valores padrao de desenvolvimento
@@ -126,7 +134,7 @@ docker-compose.yml            orquestracao completa dos containers, rede e volum
 
 ## Como executar os testes
 
-Instalacao das dependencias de teste (apenas `pytest` e `requests`):
+Instalacao das dependencias de teste (`pytest`, `requests`, `grpcio` e `grpcio-tools`):
 
 ```powershell
 pip install -r testes/requirements.txt
@@ -138,10 +146,22 @@ pip install -r testes/requirements.txt
 pytest -v testes/test_regras.py
 ```
 
-2. Testes de fluxo integrado e de concorrencia (com os containers em execucao):
+2. Testes de fluxo integrado, concorrencia e lista de espera (Compose ou Kubernetes via `port-forward`):
 
 ```powershell
 pytest -v testes/test_fluxo.py testes/test_concorrencia.py testes/test_lista_espera.py
+```
+
+3. Testes de confiabilidade (reprocessamento de pendentes e outbox; exigem Docker Compose no mesmo terminal):
+
+```powershell
+pytest -v testes/test_confiabilidade.py
+```
+
+Para executar toda a suite de uma vez no Docker Compose (23 testes):
+
+```powershell
+pytest -v testes/
 ```
 
 Caso `GATEWAY_PORT` tenha sido alterada no ambiente, defina `GATEWAY_URL` apontando para o endereco correspondente antes de rodar o `pytest`.

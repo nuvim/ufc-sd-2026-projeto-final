@@ -1,6 +1,6 @@
 # Roteiro de Demonstracao
 
-Roteiro passo a passo para demonstrar o funcionamento integrado do sistema em menos de 10 minutos, cobrindo os quatro mecanismos de comunicacao (HTTP/REST, gRPC, Sockets TCP e RabbitMQ), controle de concorrencia e tolerancia a falhas.
+Roteiro passo a passo para demonstrar o funcionamento integrado do sistema em menos de 12 minutos, cobrindo os quatro mecanismos de comunicacao (HTTP/REST, gRPC, Sockets TCP e RabbitMQ), controle de concorrencia, confiabilidade (outbox e reprocessamento automatico), laboratorios e lista de espera. Para executar em Kubernetes local (minikube), veja `k8s/README.md`.
 
 ## 1. Subida limpa dos containers (~1 min)
 
@@ -140,15 +140,17 @@ docker compose run --rm cli notificacoes
 
 Saida esperada: o `notificacao_service` reconecta ao RabbitMQ, drena a fila pendente, grava a notificacao em `notificacoes_db` e exibe o evento da reserva das `20h` no topo da tabela.
 
-## 7. Degradacao graciosa com `validacao_service` parado (~1 min)
+## 7. Degradacao graciosa e reprocessamento com `validacao_service` parado (~1.5 min)
 
 ```powershell
 docker compose stop validacao_service
 docker compose run --rm cli reservar --espaco 5 --data 2026-12-10 --hora 15 --pagamento PIX
 docker compose start validacao_service
+Start-Sleep -Seconds 18
+docker compose run --rm cli minhas-reservas
 ```
 
-Saida esperada: o `reservas_service` detecta a indisponibilidade do socket TCP em ate 3 segundos, mantem o registro como `PENDENTE` e devolve `HTTP 202` com `Aviso: servico de validacao indisponivel; reserva mantida pendente`.
+Saida esperada: com o servico parado, o `reservas_service` detecta a indisponibilidade do socket TCP em ate 3 segundos, mantem o registro como `PENDENTE` e devolve `HTTP 202` com `Aviso: servico de validacao indisponivel; reserva mantida pendente`. Apos religar, o worker periodico (ciclo de 5 segundos, apos janela inicial de 10 segundos) revalida a reserva automaticamente e altera o status para `CONFIRMADA` (ou `RECUSADA`, caso viole alguma regra ou o prazo ja tenha expirado), gravando o evento na outbox.
 
 ## 8. Cancelamento idempotente e operacoes de administrador (~1 min)
 
@@ -188,3 +190,18 @@ docker compose run --rm cli entrar-espera --espaco 1 --data 2026-12-11 --hora 18
 ```
 
 Bruno entra na fila. Depois Ana cancela a reserva (`cancelar --id N`) e o Bruno ve a vaga liberada em `notificacoes`.
+
+## 10. Outbox com `rabbitmq` parado (~1.5 min)
+
+```powershell
+docker compose stop rabbitmq
+docker compose run --rm cli login --email ana@reservas.local --senha 123456
+docker compose run --rm cli reservar --espaco 5 --data 2026-12-11 --hora 14 --pagamento PIX
+docker compose exec postgres psql -U reservas_app -d reservas_db -c "SELECT id, routing_key, status, tentativas FROM eventos_outbox ORDER BY id DESC LIMIT 5;"
+docker compose start rabbitmq
+Start-Sleep -Seconds 20
+docker compose exec postgres psql -U reservas_app -d reservas_db -c "SELECT id, routing_key, status, tentativas FROM eventos_outbox ORDER BY id DESC LIMIT 5;"
+docker compose run --rm cli notificacoes
+```
+
+Saida esperada: a reserva e confirmada normalmente (`201 CONFIRMADA`) mesmo com o broker fora do ar; o evento fica registrado como `PENDENTE` na tabela `eventos_outbox` e, apos o retorno do RabbitMQ, o worker periodico republica a mensagem, atualiza o registro para `ENVIADO` e a notificacao aparece em `notificacoes`. O mesmo fluxo vale para `reserva.vaga_liberada` da lista de espera.
