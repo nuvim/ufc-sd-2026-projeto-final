@@ -1,7 +1,7 @@
 # Passo 2: Postgres (Service + StatefulSet com volume persistente)
 #
 # Antes de aplicar, crie o ConfigMap com os scripts SQL (a partir da raiz do repo):
-#   kubectl create configmap postgres-init --from-file=database/
+#   kubectl create configmap postgres-init --from-file=database/ -n reservas
 apiVersion: v1
 kind: Service
 metadata:
